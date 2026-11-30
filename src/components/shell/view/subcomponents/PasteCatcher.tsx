@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 
-import { IMAGE_MIME_TYPES, imageFilesFrom } from '../../utils/clipboardImage';
+import { IMAGE_MIME_TYPES } from '../../utils/clipboardImage';
 
 type PasteCatcherProps = {
   onText: (text: string) => void;
@@ -79,7 +79,7 @@ export default function PasteCatcher({ onText, onImages, onClose }: PasteCatcher
           aria-label={t('shell.pasteCatcher.title', { defaultValue: 'Paste here' })}
           className="mb-3 max-h-40 min-h-[4.5rem] w-full overflow-auto rounded border border-gray-600 bg-gray-900 px-3 py-2 text-sm text-gray-100 outline-none focus:border-blue-500 [&_img]:max-h-24"
           onPaste={(event) => {
-            const images = imageFilesFrom(event.clipboardData.files);
+            const images = Array.from(event.clipboardData.files ?? []);
             if (images.length > 0) {
               event.preventDefault();
               finish(() => onImages(images));

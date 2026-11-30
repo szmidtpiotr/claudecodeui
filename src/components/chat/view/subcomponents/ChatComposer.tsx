@@ -17,6 +17,7 @@ import CommandMenu from './CommandMenu';
 import ClaudeStatus from './ClaudeStatus';
 import ImageAttachment from './ImageAttachment';
 import ImageAttachButton from './ImageAttachButton';
+import FileAttachButton from './FileAttachButton';
 import PastedTextAttachment from './PastedTextAttachment';
 import type { PastedTextBlock } from '../../utils/pastedText';
 import PermissionRequestsBanner from './PermissionRequestsBanner';
@@ -101,6 +102,9 @@ interface ChatComposerProps {
   getRootProps: (...args: unknown[]) => Record<string, unknown>;
   getInputProps: (...args: unknown[]) => Record<string, unknown>;
   openImagePicker: () => void;
+  /** Attaches files of any type: saved in the project, their paths typed into the message. */
+  onOtherFiles: (files: File[]) => void;
+  isAttachingFiles: boolean;
   onImageFiles: (files: File[]) => void;
   inputHighlightRef: RefObject<HTMLDivElement>;
   renderInputWithMentions: (text: string) => ReactNode;
@@ -181,6 +185,8 @@ const ChatComposer = memo(function ChatComposer({
   getRootProps,
   getInputProps,
   openImagePicker,
+  onOtherFiles,
+  isAttachingFiles,
   onImageFiles,
   inputHighlightRef,
   renderInputWithMentions,
@@ -418,7 +424,7 @@ const ChatComposer = memo(function ChatComposer({
                     d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12"
                   />
                 </svg>
-                <p className="text-sm font-medium">Drop images here</p>
+                <p className="text-sm font-medium">{t('input.dropFiles', { defaultValue: 'Drop files here' })}</p>
               </div>
             </div>
           )}
@@ -498,6 +504,7 @@ const ChatComposer = memo(function ChatComposer({
         <PromptInputFooter className="justify-start gap-2">
           <PromptInputTools className="flex-1 min-w-0 overflow-x-clip">
             <ImageAttachButton openImagePicker={openImagePicker} onImageFiles={onImageFiles} />
+            <FileAttachButton onFiles={onOtherFiles} isAttaching={isAttachingFiles} />
 
             {onToggleDictation && (
               <PromptInputButton

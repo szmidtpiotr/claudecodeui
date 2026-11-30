@@ -11,7 +11,7 @@ import type {
 } from 'react';
 import { useDropzone } from 'react-dropzone';
 
-import { authenticatedFetch } from '../../../utils/api';
+import { api, authenticatedFetch } from '../../../utils/api';
 import { type EffortLevel, DEFAULT_EFFORT, EFFORT_LEVELS } from '../view/subcomponents/EffortSelector';
 import { grantClaudeToolPermission } from '../utils/chatPermissions';
 import {
@@ -385,6 +385,8 @@ export function useChatComposerState({
   // Read by the async image snapshot step to know how many slots are still free.
   const attachedImagesRef = useRef<File[]>(attachedImages);
   attachedImagesRef.current = attachedImages;
+  // Files that are not images (text, PDF, anything) uploading into the project.
+  const [isAttachingFiles, setIsAttachingFiles] = useState(false);
   const [uploadingImages, setUploadingImages] = useState<Map<string, number>>(new Map());
   const [imageErrors, setImageErrors] = useState<Map<string, string>>(new Map());
   const [isTextareaExpanded, setIsTextareaExpanded] = useState(false);
@@ -790,6 +792,48 @@ export function useChatComposerState({
     });
   }, []);
 
+  // Any other file is saved in the project's temp-files/ folder and its path is
+  // typed into the message at the cursor; the agent reads it from there. Being
+  // plain text, the path survives queueing, steering and a page reload.
+  const handleOtherFiles = useCallback(async (files: File[]) => {
+    const projectId = selectedProject?.projectId;
+    if (!projectId || files.length === 0) return;
+    setImageErrors(new Map());
+    setIsAttachingFiles(true);
+    try {
+      const response = await api.uploadAttachments(projectId, files);
+      const body = await response.json().catch(() => ({}));
+      if (!response.ok || !Array.isArray(body.paths) || body.paths.length === 0) {
+        throw new Error(typeof body.error === 'string' ? body.error : `HTTP ${response.status}`);
+      }
+      const paths = (body.paths as string[]).join(' ');
+      const textarea = textareaRef.current;
+      const current = inputValueRef.current;
+      const start = textarea && document.activeElement === textarea ? textarea.selectionStart ?? current.length : current.length;
+      const end = textarea && document.activeElement === textarea ? textarea.selectionEnd ?? start : start;
+      const before = current.slice(0, start);
+      const after = current.slice(end);
+      const inserted = `${before && !/\s$/.test(before) ? ' ' : ''}${paths}${after.startsWith(' ') ? '' : ' '}`;
+      const next = before + inserted + after;
+      setInput(next);
+      inputValueRef.current = next;
+      const caret = before.length + inserted.length;
+      requestAnimationFrame(() => {
+        textarea?.focus();
+        textarea?.setSelectionRange(caret, caret);
+      });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      setImageErrors((previous) => {
+        const next = new Map(previous);
+        files.forEach((file) => next.set(file.name || 'file', `Not attached — ${message}`));
+        return next;
+      });
+    } finally {
+      setIsAttachingFiles(false);
+    }
+  }, [selectedProject?.projectId]);
+
   const handlePaste = useCallback(
     (event: ClipboardEvent<HTMLTextAreaElement>) => {
       const items = Array.from(event.clipboardData.items);
@@ -828,6 +872,13 @@ export function useChatComposerState({
         return;
       }
 
+      // Copied files that are not images (a .txt, a PDF) travel as paths.
+      const otherFiles = Array.from(event.clipboardData.files).filter((file) => !file.type.startsWith('image/'));
+      if (otherFiles.length > 0) {
+        event.preventDefault();
+        void handleOtherFiles(otherFiles);
+      }
+
       if (items.length === 0 && event.clipboardData.files.length > 0) {
         const files = Array.from(event.clipboardData.files);
         const imageFiles = files.filter((file) => file.type.startsWith('image/'));
@@ -836,7 +887,7 @@ export function useChatComposerState({
         }
       }
     },
-    [handleImageFiles],
+    [handleImageFiles, handleOtherFiles],
   );
 
   const { getRootProps, getInputProps, isDragActive, open } = useDropzone({
@@ -858,9 +909,18 @@ export function useChatComposerState({
     // handleImageFiles attaches what fits and names the rest.
     onDrop: handleImageFiles,
     onDropRejected: (rejections) => {
+      // Not an image: attach it as a file (its path goes into the message).
+      const otherFiles = rejections
+        .filter(({ errors }) => errors.some((error) => error.code === 'file-invalid-type'))
+        .map(({ file }) => file);
+      if (otherFiles.length > 0) {
+        void handleOtherFiles(otherFiles);
+      }
+      const remaining = rejections.filter(({ file }) => !otherFiles.includes(file));
+      if (remaining.length === 0) return;
       setImageErrors((previous) => {
         const next = new Map(previous);
-        rejections.forEach(({ file, errors }) => {
+        remaining.forEach(({ file, errors }) => {
           next.set(file.name || 'image', errors[0]?.message || 'File not accepted');
         });
         return next;
@@ -1781,6 +1841,8 @@ export function useChatComposerState({
     isDragActive,
     openImagePicker: open,
     addImageFiles: handleImageFiles,
+    addOtherFiles: handleOtherFiles,
+    isAttachingFiles,
     queuedDraft,
     editQueuedDraft,
     deleteQueuedDraft,

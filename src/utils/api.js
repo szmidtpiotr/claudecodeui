@@ -71,11 +71,12 @@ export const api = {
       method: 'PUT',
       body: JSON.stringify({ sessionId, view }),
     }),
-  // Saves images on the server and returns their absolute paths (Shell tab).
-  uploadShellImages: (projectId, files) => {
+  // Saves files of any type in the project's temp-files/ folder and returns
+  // their absolute paths (Shell and Chat attachments).
+  uploadAttachments: (projectId, files) => {
     const formData = new FormData();
-    files.forEach((file) => formData.append('images', file));
-    return authenticatedFetch(`/api/projects/${encodeURIComponent(projectId)}/shell-images`, {
+    files.forEach((file) => formData.append('files', file));
+    return authenticatedFetch(`/api/projects/${encodeURIComponent(projectId)}/attach-files`, {
       method: 'POST',
       body: formData,
     });

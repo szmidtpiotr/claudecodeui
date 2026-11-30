@@ -1265,12 +1265,27 @@ app.post('/api/projects/:projectId/upload-images', authenticateToken, parseAuthe
     }
 });
 
-// POST /api/projects/:projectId/shell-images - images attached from the Shell tab.
-// A terminal CLI takes an image as a file path, so unlike `upload-images` the
-// files are kept: saved under the project's "temp-img/" folder (same place the
-// chat uses, inside the directory the CLI may read) and their absolute paths
-// are returned for the client to type into the terminal.
-app.post('/api/projects/:projectId/shell-images', authenticateToken, parseAuthenticatedBody, async (req, res) => {
+// POST /api/projects/:projectId/attach-files - files attached in the Chat or Shell tab.
+// Any file type. A CLI (and the agent behind the chat) reads a file by its path,
+// so the files are kept under the project's "temp-files/" folder (inside the
+// directory the agent may read without asking) and their absolute paths are
+// returned for the client to type into the terminal or the message.
+const ATTACH_MAX_FILES = 10;
+const ATTACH_MAX_BYTES = 50 * 1024 * 1024;
+
+// Plain ASCII, no spaces or shell metacharacters: the path is typed into a
+// terminal and read back by an agent. Keeps the extension readable.
+const safeAttachmentName = (originalName) => {
+    // multer hands the name over as latin1; the browser sent UTF-8.
+    const utf8 = Buffer.from(String(originalName || ''), 'latin1').toString('utf8');
+    const base = path.basename(utf8)
+        .replace(/[łŁ]/g, (c) => (c === 'ł' ? 'l' : 'L'))
+        .normalize('NFKD').replace(/[\u0300-\u036f]/g, '');
+    let name = base.replace(/[^A-Za-z0-9._-]+/g, '_').replace(/^[._]+/, '').slice(-120);
+    return name || 'file';
+};
+
+app.post('/api/projects/:projectId/attach-files', authenticateToken, parseAuthenticatedBody, async (req, res) => {
     try {
         const multer = (await import('multer')).default;
         const fsp = (await import('fs')).promises;
@@ -1280,54 +1295,59 @@ app.post('/api/projects/:projectId/shell-images', authenticateToken, parseAuthen
             return res.status(404).json({ error: 'Project not found' });
         }
 
-        const uploadDir = path.join(path.resolve(projectRoot), 'temp-img', Date.now().toString());
-        const extensions = { 'image/jpeg': '.jpg', 'image/png': '.png', 'image/gif': '.gif', 'image/webp': '.webp' };
+        const attachRoot = path.join(path.resolve(projectRoot), 'temp-files');
+        const uploadDir = path.join(attachRoot, `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`);
+        const usedNames = new Set();
 
         const upload = multer({
             storage: multer.diskStorage({
                 destination: async (request, file, cb) => {
                     try {
                         await fsp.mkdir(uploadDir, { recursive: true });
+                        // Never lands in the project's git history.
+                        await fsp.writeFile(path.join(attachRoot, '.gitignore'), '*\n', { flag: 'wx' }).catch(() => { });
                         cb(null, uploadDir);
                     } catch (error) {
                         cb(error);
                     }
                 },
-                // No spaces or shell metacharacters: the path is typed into a terminal.
                 filename: (request, file, cb) => {
-                    const suffix = Math.random().toString(36).slice(2, 6);
-                    cb(null, `image_${Date.now()}_${suffix}${extensions[file.mimetype] || '.img'}`);
+                    let name = safeAttachmentName(file.originalname);
+                    for (let n = 2; usedNames.has(name); n += 1) {
+                        name = `${n}_${safeAttachmentName(file.originalname)}`;
+                    }
+                    usedNames.add(name);
+                    cb(null, name);
                 }
             }),
-            fileFilter: (request, file, cb) => {
-                if (extensions[file.mimetype]) {
-                    cb(null, true);
-                } else {
-                    cb(new Error('Invalid file type. Only JPEG, PNG, GIF, and WebP are allowed.'));
-                }
-            },
-            limits: { fileSize: 20 * 1024 * 1024, files: 5 }
+            limits: { fileSize: ATTACH_MAX_BYTES, files: ATTACH_MAX_FILES }
         });
 
-        upload.array('images', 5)(req, res, async (err) => {
+        upload.array('files', ATTACH_MAX_FILES)(req, res, async (err) => {
             if (err) {
-                return res.status(400).json({ error: err.message });
+                const message = err.code === 'LIMIT_FILE_SIZE'
+                    ? `File too large (max ${ATTACH_MAX_BYTES / 1024 / 1024} MB)`
+                    : err.code === 'LIMIT_FILE_COUNT' || err.code === 'LIMIT_UNEXPECTED_FILE'
+                        ? `Too many files (max ${ATTACH_MAX_FILES} at once)`
+                        : err.message;
+                await fsp.rm(uploadDir, { recursive: true, force: true }).catch(() => { });
+                return res.status(400).json({ error: message });
             }
             if (!req.files || req.files.length === 0) {
-                return res.status(400).json({ error: 'No image files provided' });
+                return res.status(400).json({ error: 'No files provided' });
             }
 
             // Android clipboard Files can arrive as an empty blob (see upload-images).
             const empty = req.files.filter((file) => file.size === 0);
             if (empty.length > 0) {
-                await Promise.all(req.files.map((file) => fsp.unlink(file.path).catch(() => { })));
-                return res.status(400).json({ error: 'Image arrived empty — attach it again' });
+                await fsp.rm(uploadDir, { recursive: true, force: true }).catch(() => { });
+                return res.status(400).json({ error: `"${empty[0].originalname}" arrived empty — attach it again` });
             }
 
             res.json({ paths: req.files.map((file) => file.path) });
         });
     } catch (error) {
-        console.error('Error in shell image upload endpoint:', error);
+        console.error('Error in attach-files endpoint:', error);
         res.status(500).json({ error: 'Internal server error' });
     }
 });

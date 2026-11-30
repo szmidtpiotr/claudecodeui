@@ -191,6 +191,8 @@ function ChatInterface({
     getInputProps,
     isDragActive,
     openImagePicker,
+    addOtherFiles,
+    isAttachingFiles,
     addImageFiles,
     queuedDraft,
     editQueuedDraft,
@@ -725,6 +727,8 @@ function ChatInterface({
           getInputProps={getInputProps as (...args: unknown[]) => Record<string, unknown>}
           openImagePicker={openImagePicker}
           onImageFiles={addImageFiles}
+          onOtherFiles={addOtherFiles}
+          isAttachingFiles={isAttachingFiles}
           inputHighlightRef={inputHighlightRef}
           renderInputWithMentions={renderInputWithMentions}
           textareaRef={textareaRef}

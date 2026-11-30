@@ -1,5 +1,5 @@
 import { type MutableRefObject, useCallback, useRef } from 'react';
-import { Clipboard, ArrowDownToLine, Camera, Images, Loader } from 'lucide-react';
+import { Clipboard, ArrowDownToLine, Camera, Images, Loader, Paperclip } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import type { Terminal } from '@xterm/xterm';
 
@@ -77,6 +77,7 @@ export default function TerminalShortcutsPanel({
 }: TerminalShortcutsPanelProps) {
   const { t } = useTranslation('settings');
   const galleryInputRef = useRef<HTMLInputElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const cameraInputRef = useRef<HTMLInputElement>(null);
 
   const sendInput = useCallback(
@@ -113,6 +114,7 @@ export default function TerminalShortcutsPanel({
 
   const imagesLabel = t('terminalShortcuts.attachImage', { defaultValue: 'Attach image' });
   const cameraLabel = t('terminalShortcuts.takePhoto', { defaultValue: 'Take a photo' });
+  const fileLabel = t('terminalShortcuts.attachFile', { defaultValue: 'Attach a file' });
   const pasteLabel = t('terminalShortcuts.paste', { defaultValue: 'Paste' });
 
   return (
@@ -142,6 +144,24 @@ export default function TerminalShortcutsPanel({
             >
               <Camera className="h-4 w-4" />
             </button>
+            <button
+              type="button"
+              onPointerDown={preventFocusSteal}
+              onClick={() => fileInputRef.current?.click()}
+              disabled={!isConnected || isUploadingImages}
+              className={KEY_BTN}
+              title={fileLabel}
+              aria-label={fileLabel}
+            >
+              <Paperclip className="h-4 w-4" />
+            </button>
+            <input
+              ref={fileInputRef}
+              type="file"
+              multiple
+              className="hidden"
+              onChange={handleFileInput}
+            />
             <input
               ref={galleryInputRef}
               type="file"

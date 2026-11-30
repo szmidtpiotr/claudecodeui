@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { Loader2, Paperclip } from 'lucide-react';
 
 import '@xterm/xterm/css/xterm.css';
 import type { Project, ProjectSession } from '../../../types/app';
@@ -91,6 +92,7 @@ export default function Shell({
   const [isUploadingImages, setIsUploadingImages] = useState(false);
   const [imageError, setImageError] = useState<string | null>(null);
   const onImageFilesRef = useRef<((files: File[]) => void) | null>(null);
+  const desktopFileInputRef = useRef<HTMLInputElement>(null);
 
   const {
     terminalContainerRef,
@@ -124,8 +126,9 @@ export default function Shell({
     onImageFilesRef,
   });
 
-  // A terminal CLI takes an image as a file path: save the files on the server
-  // and paste the paths, exactly as dropping a file onto a desktop terminal does.
+  // A terminal CLI takes a file (image, text, anything) as a path: save the
+  // files on the server and paste the paths, as dropping a file onto a desktop
+  // terminal does.
   const imageProjectId = !minimal && !isPlainShell ? selectedProject?.projectId : undefined;
   const attachImages = useCallback(
     async (files: File[]) => {
@@ -136,7 +139,7 @@ export default function Shell({
       setIsUploadingImages(true);
       setImageError(null);
       try {
-        const response = await api.uploadShellImages(imageProjectId, files);
+        const response = await api.uploadAttachments(imageProjectId, files);
         const body = await response.json().catch(() => ({}));
         if (!response.ok || !Array.isArray(body.paths) || body.paths.length === 0) {
           throw new Error(typeof body.error === 'string' ? body.error : `HTTP ${response.status}`);
@@ -506,6 +509,35 @@ export default function Shell({
           style={{ outline: 'none', touchAction: 'none' }}
         />
 
+        {imageProjectId && isConnected && (
+          <>
+            {/* Desktop: pick a file to paste its path (phones use the shortcuts panel). */}
+            <button
+              type="button"
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={() => desktopFileInputRef.current?.click()}
+              disabled={isUploadingImages}
+              className="absolute right-4 top-3 z-10 hidden h-7 w-7 items-center justify-center rounded-md border border-gray-600/70 bg-gray-800/80 text-gray-300 opacity-60 transition-opacity hover:opacity-100 disabled:cursor-wait md:flex"
+              title={t('shell.attachFile', { defaultValue: 'Attach a file (its path is typed into the terminal)' })}
+              aria-label={t('shell.attachFile', { defaultValue: 'Attach a file (its path is typed into the terminal)' })}
+            >
+              {isUploadingImages ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Paperclip className="h-3.5 w-3.5" />}
+            </button>
+            <input
+              ref={desktopFileInputRef}
+              type="file"
+              multiple
+              className="hidden"
+              onChange={(event) => {
+                const files = Array.from(event.target.files ?? []);
+                // Reset so the same file can be picked again.
+                event.target.value = '';
+                if (files.length > 0) void attachImages(files);
+              }}
+            />
+          </>
+        )}
+
         {overlayMode && (
           <ShellConnectionOverlay
             mode={overlayMode}
@@ -622,7 +654,7 @@ export default function Shell({
 
       {imageError && (
         <div className="shrink-0 px-3 pb-1 text-xs text-red-400" role="alert">
-          {t('shell.imageUploadFailed', { defaultValue: 'Image was not attached' })}: {imageError}
+          {t('shell.fileUploadFailed', { defaultValue: 'File was not attached' })}: {imageError}
         </div>
       )}
 

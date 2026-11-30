@@ -19,7 +19,6 @@ import { sendSocketMessage } from '../utils/socket';
 import { ensureXtermFocusStyles } from '../utils/terminalStyles';
 import { attachTouchScroll } from '../utils/touchScroll';
 import { attachImeDirectInput } from '../utils/imeDirectInput';
-import { imageFilesFrom } from '../utils/clipboardImage';
 import { hasSoftKeyboard } from '../../../utils/device';
 import { isShiftEnter, NEWLINE_SEQUENCE } from '../utils/newlineKey';
 import { claimLink, createLinkClickTracker, openableLink, openInNewTab } from '../utils/openLink';
@@ -213,11 +212,11 @@ export function useShellTerminal({
 
     terminalContainerRef.current.addEventListener('copy', handleTerminalCopy);
 
-    // Images pasted or dropped onto the terminal are handed to the Shell, which
-    // saves them on the server and types their paths. Without a receiver the
+    // Files (images or anything else) pasted or dropped onto the terminal are
+    // handed to the Shell, which saves them on the server and types their paths. Without a receiver the
     // events keep their default behaviour.
     const handleTerminalPaste = (event: ClipboardEvent) => {
-      const images = imageFilesFrom(event.clipboardData?.files);
+      const images = Array.from(event.clipboardData?.files ?? []);
       if (images.length === 0 || !onImageFilesRef?.current) {
         return;
       }
@@ -234,7 +233,7 @@ export function useShellTerminal({
     };
 
     const handleTerminalDrop = (event: DragEvent) => {
-      const images = imageFilesFrom(event.dataTransfer?.files);
+      const images = Array.from(event.dataTransfer?.files ?? []);
       if (images.length === 0 || !onImageFilesRef?.current) {
         return;
       }
