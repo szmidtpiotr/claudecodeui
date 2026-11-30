@@ -46,6 +46,18 @@ import {
   shouldCollapsePaste,
 } from '../utils/pastedText';
 
+/** A non-image file saved in the project; the agent reads it by its path. */
+export type AttachedFile = { name: string; path: string; size: number };
+
+// Paths go after the text, never first: a message starting with "/" would be
+// read as a slash command.
+const withAttachedFiles = (text: string, files: AttachedFile[]): string => {
+  if (files.length === 0) return text;
+  const list = `[Attached files]\n${files.map((file) => file.path).join('\n')}`;
+  return text.trim() ? `${text}\n\n${list}` : list;
+};
+
+
 type PendingViewSession = {
   startedAt: number;
 };
@@ -387,6 +399,9 @@ export function useChatComposerState({
   attachedImagesRef.current = attachedImages;
   // Files that are not images (text, PDF, anything) uploading into the project.
   const [isAttachingFiles, setIsAttachingFiles] = useState(false);
+  const [attachedFiles, setAttachedFiles] = useState<AttachedFile[]>([]);
+  const attachedFilesRef = useRef<AttachedFile[]>(attachedFiles);
+  attachedFilesRef.current = attachedFiles;
   const [uploadingImages, setUploadingImages] = useState<Map<string, number>>(new Map());
   const [imageErrors, setImageErrors] = useState<Map<string, string>>(new Map());
   const [isTextareaExpanded, setIsTextareaExpanded] = useState(false);
@@ -792,9 +807,9 @@ export function useChatComposerState({
     });
   }, []);
 
-  // Any other file is saved in the project's temp-files/ folder and its path is
-  // typed into the message at the cursor; the agent reads it from there. Being
-  // plain text, the path survives queueing, steering and a page reload.
+  // Any other file is saved in the project's temp-files/ folder right away and
+  // shown as a card; on send its path is appended to the message text, so it
+  // survives queueing and steering, and the agent reads the file from there.
   const handleOtherFiles = useCallback(async (files: File[]) => {
     const projectId = selectedProject?.projectId;
     if (!projectId || files.length === 0) return;
@@ -806,22 +821,13 @@ export function useChatComposerState({
       if (!response.ok || !Array.isArray(body.paths) || body.paths.length === 0) {
         throw new Error(typeof body.error === 'string' ? body.error : `HTTP ${response.status}`);
       }
-      const paths = (body.paths as string[]).join(' ');
-      const textarea = textareaRef.current;
-      const current = inputValueRef.current;
-      const start = textarea && document.activeElement === textarea ? textarea.selectionStart ?? current.length : current.length;
-      const end = textarea && document.activeElement === textarea ? textarea.selectionEnd ?? start : start;
-      const before = current.slice(0, start);
-      const after = current.slice(end);
-      const inserted = `${before && !/\s$/.test(before) ? ' ' : ''}${paths}${after.startsWith(' ') ? '' : ' '}`;
-      const next = before + inserted + after;
-      setInput(next);
-      inputValueRef.current = next;
-      const caret = before.length + inserted.length;
-      requestAnimationFrame(() => {
-        textarea?.focus();
-        textarea?.setSelectionRange(caret, caret);
-      });
+      const added = (body.paths as string[]).map((filePath, index) => ({
+        name: filePath.split('/').pop() || files[index]?.name || 'file',
+        path: filePath,
+        size: files[index]?.size ?? 0,
+      }));
+      setAttachedFiles((previous) => [...previous, ...added]);
+      textareaRef.current?.focus();
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       setImageErrors((previous) => {
@@ -1034,7 +1040,10 @@ export function useChatComposerState({
     ) => {
       event.preventDefault();
       // Long pastes travel as markers in the textarea; the message carries their text.
-      const currentInput = expandPastedText(inputValueRef.current, pastedBlocksRef.current);
+      const currentInput = withAttachedFiles(
+        expandPastedText(inputValueRef.current, pastedBlocksRef.current),
+        attachedFilesRef.current,
+      );
       if (!currentInput.trim() || !selectedProject) {
         return;
       }
@@ -1095,6 +1104,7 @@ export function useChatComposerState({
         }
         if (!isSlashCommand && !imageUploadFailed && steer(trimmed, steerImages)) {
           setAttachedImages([]);
+          setAttachedFiles([]);
           setUploadingImages(new Map());
           setImageErrors(new Map());
           // The stop button's "nothing answered yet, restore the prompt" guess
@@ -1127,6 +1137,7 @@ export function useChatComposerState({
         setInput('');
         inputValueRef.current = '';
         setAttachedImages([]);
+        setAttachedFiles([]);
         setUploadingImages(new Map());
         setImageErrors(new Map());
         resetCommandMenuState();
@@ -1165,6 +1176,7 @@ export function useChatComposerState({
           setInput('');
           inputValueRef.current = '';
           setAttachedImages([]);
+          setAttachedFiles([]);
           setUploadingImages(new Map());
           setImageErrors(new Map());
           resetCommandMenuState();
@@ -1186,6 +1198,7 @@ export function useChatComposerState({
       setInput('');
       inputValueRef.current = '';
       setAttachedImages([]);
+      setAttachedFiles([]);
       if (textareaRef.current) {
         textareaRef.current.style.height = 'auto';
       }
@@ -1843,6 +1856,8 @@ export function useChatComposerState({
     addImageFiles: handleImageFiles,
     addOtherFiles: handleOtherFiles,
     isAttachingFiles,
+    attachedFiles,
+    removeAttachedFile: (index: number) => setAttachedFiles((previous) => previous.filter((_, i) => i !== index)),
     queuedDraft,
     editQueuedDraft,
     deleteQueuedDraft,

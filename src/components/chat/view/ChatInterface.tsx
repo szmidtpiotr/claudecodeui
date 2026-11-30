@@ -193,6 +193,8 @@ function ChatInterface({
     openImagePicker,
     addOtherFiles,
     isAttachingFiles,
+    attachedFiles,
+    removeAttachedFile,
     addImageFiles,
     queuedDraft,
     editQueuedDraft,
@@ -729,6 +731,8 @@ function ChatInterface({
           onImageFiles={addImageFiles}
           onOtherFiles={addOtherFiles}
           isAttachingFiles={isAttachingFiles}
+          attachedFiles={attachedFiles}
+          onRemoveFile={removeAttachedFile}
           inputHighlightRef={inputHighlightRef}
           renderInputWithMentions={renderInputWithMentions}
           textareaRef={textareaRef}

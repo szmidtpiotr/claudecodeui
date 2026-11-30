@@ -12,12 +12,13 @@ import type {
 } from 'react';
 import { MessageSquareIcon, XIcon, ArrowDownIcon, ArrowUpIcon, ClockIcon, ListIcon, MicIcon, MicOffIcon, LoaderIcon } from 'lucide-react';
 import type { ChatMessage, PendingPermissionRequest, PermissionMode, Provider } from '../../types/types';
-import type { QueuedDraft } from '../../hooks/useChatComposerState';
+import type { AttachedFile, QueuedDraft } from '../../hooks/useChatComposerState';
 import CommandMenu from './CommandMenu';
 import ClaudeStatus from './ClaudeStatus';
 import ImageAttachment from './ImageAttachment';
 import ImageAttachButton from './ImageAttachButton';
 import FileAttachButton from './FileAttachButton';
+import FileAttachment from './FileAttachment';
 import PastedTextAttachment from './PastedTextAttachment';
 import type { PastedTextBlock } from '../../utils/pastedText';
 import PermissionRequestsBanner from './PermissionRequestsBanner';
@@ -105,6 +106,8 @@ interface ChatComposerProps {
   /** Attaches files of any type: saved in the project, their paths typed into the message. */
   onOtherFiles: (files: File[]) => void;
   isAttachingFiles: boolean;
+  attachedFiles: AttachedFile[];
+  onRemoveFile: (index: number) => void;
   onImageFiles: (files: File[]) => void;
   inputHighlightRef: RefObject<HTMLDivElement>;
   renderInputWithMentions: (text: string) => ReactNode;
@@ -187,6 +190,8 @@ const ChatComposer = memo(function ChatComposer({
   openImagePicker,
   onOtherFiles,
   isAttachingFiles,
+  attachedFiles,
+  onRemoveFile,
   onImageFiles,
   inputHighlightRef,
   renderInputWithMentions,
@@ -463,6 +468,16 @@ const ChatComposer = memo(function ChatComposer({
             </PromptInputHeader>
           )}
 
+          {attachedFiles.length > 0 && (
+            <PromptInputHeader>
+              <div className="flex flex-wrap gap-1.5 rounded-xl bg-muted/40 p-2">
+                {attachedFiles.map((file, index) => (
+                  <FileAttachment key={file.path} file={file} onRemove={() => onRemoveFile(index)} />
+                ))}
+              </div>
+            </PromptInputHeader>
+          )}
+
           {pastedBlocks.length > 0 && (
             <PromptInputHeader>
               <div className="flex flex-col gap-1.5 rounded-xl bg-muted/40 p-2">
@@ -663,7 +678,7 @@ const ChatComposer = memo(function ChatComposer({
                     ? onAbortSession
                     : undefined
               }
-              disabled={isLoading ? false : !input.trim()}
+              disabled={isLoading ? false : !input.trim() && attachedFiles.length === 0}
               aria-label={submitAriaLabel}
               title={submitAriaLabel}
               className="h-10 w-10 sm:h-10 sm:w-10"
