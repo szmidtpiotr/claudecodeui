@@ -14,11 +14,13 @@ import { createSdkMcpServer, getSessionMessages as sdkGetSessionMessages, tool }
 import { z } from 'zod';
 
 import { sessionsDb } from '@/modules/database/index.js';
+import type { LLMProvider } from '@/shared/types.js';
 import {
   checkDerivedSessionGuardrails,
   readLastAssistantText,
   type TranscriptMessageLike,
 } from '@/modules/providers/list/claude/claude-fork-utils.js';
+import { emitSessionMetadataChanged } from '@/modules/providers/services/session-events.js';
 import {
   createFreshDerivedSession,
   getParentSessionId,
@@ -38,6 +40,7 @@ export const DERIVED_SESSIONS_ALLOWED_TOOLS = [
   `mcp__${DERIVED_SESSIONS_SERVER_NAME}__get_derived_session_status`,
   `mcp__${DERIVED_SESSIONS_SERVER_NAME}__list_derived_sessions`,
   `mcp__${DERIVED_SESSIONS_SERVER_NAME}__send_to_derived_session`,
+  `mcp__${DERIVED_SESSIONS_SERVER_NAME}__archive_sessions`,
 ];
 /** Only for runs in a session that has a parent. */
 export const SEND_TO_PARENT_TOOL = `mcp__${DERIVED_SESSIONS_SERVER_NAME}__send_to_parent_session`;
@@ -253,7 +256,48 @@ export function createDerivedSessionHandlers(context: DerivedSessionsContext) {
     });
   }
 
+  /**
+   * Archives sessions of the current session's project (the same soft delete
+   * as "Archive session" in the sidebar, restorable from the archive list).
+   * The current session and sessions with a running turn are refused.
+   */
+  async function archiveSessions(args: { sessionIds: string[] }): Promise<ToolResult> {
+    const currentSessionId = context.getCurrentSessionId();
+    if (!currentSessionId) {
+      return text('The current session has no id yet.', true);
+    }
+    const projectPath = sessionsDb.getSessionById(currentSessionId)?.project_path ?? null;
+    const archived: string[] = [];
+    const refused: Array<{ sessionId: string; reason: string }> = [];
+    for (const sessionId of [...new Set(args.sessionIds)]) {
+      const row = sessionsDb.getSessionById(sessionId);
+      if (!row) {
+        refused.push({ sessionId, reason: 'not found' });
+      } else if (sessionId === currentSessionId) {
+        refused.push({ sessionId, reason: 'this is the current session' });
+      } else if (!projectPath || row.project_path !== projectPath) {
+        refused.push({ sessionId, reason: 'belongs to another project' });
+      } else if (row.isArchived) {
+        refused.push({ sessionId, reason: 'already archived' });
+      } else if (isDerivedTurnRunning(sessionId)) {
+        refused.push({ sessionId, reason: 'a turn is running in it' });
+      } else {
+        sessionsDb.updateSessionIsArchived(sessionId, true);
+        emitSessionMetadataChanged({ sessionId, provider: row.provider as LLMProvider });
+        archived.push(sessionId);
+      }
+    }
+    return text({
+      archived,
+      refused,
+      note: archived.length
+        ? 'Archived sessions left the sidebar; the user can restore them from the archive list.'
+        : 'Nothing was archived.',
+    }, archived.length === 0 && refused.length > 0);
+  }
+
   return {
+    archiveSessions,
     createDerivedSession,
     getDerivedSessionStatus,
     listDerivedSessions: listDerived,
@@ -333,6 +377,17 @@ export function buildDerivedSessionsTools(
           message: z.string().min(1).max(20000).describe('What the derived session should do next.'),
         },
         async (args) => handlers.sendToDerivedSession(args),
+      ),
+      tool(
+        'archive_sessions',
+        'Archive sessions in the user\'s session panel (sidebar), like the "Archive session" menu item: they leave the list and '
+          + 'can be restored from the archive. Use it when the user asks to archive, tidy up or hide sessions. Only sessions of '
+          + 'this project; not the current session and not one with a running turn. Session ids come from list_derived_sessions '
+          + 'or from the user.',
+        {
+          sessionIds: z.array(z.string().min(1).max(120)).min(1).max(50).describe('Ids of the sessions to archive.'),
+        },
+        async (args) => handlers.archiveSessions(args),
       ),
     ...parentTools,
   ];

@@ -1,17 +1,16 @@
 import { useEffect, useRef, useState, type DragEvent } from 'react';
-import { Archive, Check, Copy, Edit2, Loader2, MoreHorizontal, Pin, PinOff, Sparkles, Trash2, X } from 'lucide-react';
+import { Archive, Check, Copy, Edit2, GitBranchPlus, Loader2, MoreHorizontal, Pin, PinOff, Sparkles, Trash2, X } from 'lucide-react';
 import type { TFunction } from 'i18next';
 
 import { ActionMenu, Badge, Button, Dialog, DialogContent, DialogTitle, Tooltip, buttonVariants } from '../../../../shared/view/ui';
 import { cn } from '../../../../lib/utils';
 import type { Project, ProjectSession, LLMProvider } from '../../../../types/app';
-import { api } from '../../../../utils/api';
-import { copyTextToClipboard } from '../../../../utils/clipboard';
-import type { SessionWithProvider } from '../../types/types';
+import type { DerivedSessionTarget, SessionWithProvider } from '../../types/types';
 import { useIsTextTruncated } from '../../../../hooks/useIsTextTruncated';
 import { createSessionViewModel, formatCompactAge } from '../../utils/utils';
 import { isSessionMovable, writeSessionDragPayload } from '../../utils/sessionDragAndDrop';
 import SessionProviderLogo from '../../../llm-logo-provider/SessionProviderLogo';
+import { useSessionMenuActions } from '../../hooks/useSessionMenuActions';
 
 type SidebarSessionItemProps = {
   project: Project;
@@ -37,22 +36,12 @@ type SidebarSessionItemProps = {
   isPinned: boolean;
   onTogglePin: (sessionId: string) => void;
   needsAttention?: boolean;
+  /** Opens the "New derived session" dialog for this session. */
+  onNewDerivedSession?: (target: DerivedSessionTarget) => void;
   // The server is running a turn in this session right now.
   isRunning?: boolean;
   t: TFunction;
 };
-
-const PROVIDER_LABELS: Record<LLMProvider, string> = {
-  claude: 'Claude',
-  codex: 'Codex',
-  cursor: 'Cursor',
-  opencode: 'OpenCode',
-  azure: 'Azure',
-};
-
-type CopyState = 'loading' | 'idle' | 'copying' | 'copied' | 'error';
-
-type TitleState = 'idle' | 'generating' | 'error';
 
 
 export default function SidebarSessionItem({
@@ -73,6 +62,7 @@ export default function SidebarSessionItem({
   isPinned,
   onTogglePin,
   needsAttention = false,
+  onNewDerivedSession,
   isRunning = false,
   t,
 }: SidebarSessionItemProps) {
@@ -84,11 +74,19 @@ export default function SidebarSessionItem({
   const editingContainerRef = useRef<HTMLDivElement>(null);
   const [isMobileOptionsOpen, setIsMobileOptionsOpen] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
-  const [copyState, setCopyState] = useState<CopyState>('idle');
-  const [titleState, setTitleState] = useState<TitleState>('idle');
-  const [providerSessionId, setProviderSessionId] = useState<string | null>(null);
-  const providerIdRequestRef = useRef(0);
-  const providerLabel = PROVIDER_LABELS[session.__provider] ?? session.__provider;
+  const {
+    providerLabel,
+    setOptionsOpen,
+    handleCopyAction,
+    regenerateTitle,
+    isTitleGenerating,
+    titleLabel,
+    titleFailed,
+    isCopyPending,
+    isCopied,
+    copyFailed,
+    copyLabel,
+  } = useSessionMenuActions(session.id, session.__provider);
 
   // Touch devices have no hover, so a long-press on the row's title reveals the
   // full session name. Renaming stays in the "..." sheet, which already offers
@@ -173,42 +171,6 @@ export default function SidebarSessionItem({
     setIsDragging(true);
   };
 
-  const loadProviderSessionId = async () => {
-    const requestId = ++providerIdRequestRef.current;
-    setCopyState('loading');
-    try {
-      const response = await api.providerSessionId(session.id);
-      const payload = await response.json();
-      const loadedSessionId = payload?.data?.sessionId;
-      if (!response.ok || typeof loadedSessionId !== 'string' || !loadedSessionId) {
-        throw new Error('Provider session ID is unavailable');
-      }
-
-      if (requestId !== providerIdRequestRef.current) return;
-      setProviderSessionId(loadedSessionId);
-      setCopyState('idle');
-    } catch {
-      if (requestId !== providerIdRequestRef.current) return;
-      setProviderSessionId(null);
-      setCopyState('error');
-    }
-  };
-
-  const resetCopyState = () => {
-    providerIdRequestRef.current += 1;
-    setCopyState('idle');
-    setProviderSessionId(null);
-  };
-
-  const setOptionsOpen = (open: boolean) => {
-    if (open) {
-      setProviderSessionId(null);
-      void loadProviderSessionId();
-    } else {
-      resetCopyState();
-    }
-  };
-
   const setMobileOptionsOpen = (open: boolean) => {
     setIsMobileOptionsOpen(open);
     setOptionsOpen(open);
@@ -217,60 +179,14 @@ export default function SidebarSessionItem({
     }
   };
 
-  const copyProviderSessionId = async () => {
-    if (!providerSessionId) {
-      setCopyState('error');
-      return;
-    }
-
-    setCopyState('copying');
-    const didCopy = await copyTextToClipboard(providerSessionId);
-    setCopyState(didCopy ? 'copied' : 'error');
-  };
-
-  const handleCopyAction = () => {
-    if (copyState === 'error' && !providerSessionId) {
-      void loadProviderSessionId();
-    } else {
-      void copyProviderSessionId();
-    }
-  };
-
-  // Regenerating always passes `force`: the user asking for a new title is an
-  // explicit override of whatever title is currently stored.
-  const regenerateTitle = async () => {
-    if (titleState === 'generating') {
-      return;
-    }
-
-    setTitleState('generating');
-    try {
-      const response = await api.generateSessionTitle(session.id, true);
-      const payload = await response.json();
-      setTitleState(response.ok && payload?.data?.title ? 'idle' : 'error');
-    } catch {
-      setTitleState('error');
-    }
-  };
-
-  const isTitleGenerating = titleState === 'generating';
-  const titleLabel = isTitleGenerating
-    ? 'Generating title…'
-    : titleState === 'error'
-      ? "Couldn't generate a title"
-      : 'Generate title';
-
-  const isCopyPending = copyState === 'loading' || copyState === 'copying';
-  const CopyStateIcon = copyState === 'copied' ? Check : Copy;
-  const copyLabel = copyState === 'loading'
-    ? `Loading ${providerLabel} session ID…`
-    : copyState === 'copied'
-      ? `${providerLabel} session ID copied`
-      : copyState === 'error'
-        ? providerSessionId
-          ? `Couldn't copy ${providerLabel} session ID`
-          : `${providerLabel} session ID unavailable`
-        : `Copy ${providerLabel} session ID`;
+  const CopyStateIcon = isCopied ? Check : Copy;
+  // Derived sessions run headless through the Claude Agent SDK only.
+  const canStartDerived = Boolean(onNewDerivedSession) && session.__provider === 'claude';
+  const startDerived = () => onNewDerivedSession?.({
+    sessionId: session.id,
+    sessionTitle: sessionView.sessionName,
+    projectId: project.projectId,
+  });
 
   return (
     <div
@@ -488,6 +404,20 @@ export default function SidebarSessionItem({
                 <span className="block text-sm font-medium">{copyLabel}</span>
               </button>
 
+              {canStartDerived && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileOptionsOpen(false);
+                    startDerived();
+                  }}
+                  className="flex min-h-11 w-full items-center gap-3 rounded-xl px-4 py-3 text-left transition-colors active:bg-muted"
+                >
+                  <GitBranchPlus className="h-5 w-5 flex-shrink-0" />
+                  <span className="text-sm font-medium">New derived session…</span>
+                </button>
+              )}
+
               {!sessionView.isCursorSession && (
                 <>
                   <button
@@ -663,7 +593,7 @@ export default function SidebarSessionItem({
                 {
                   key: 'generate-title',
                   label: titleLabel,
-                  description: titleState === 'error' ? 'Click to try again.' : undefined,
+                  description: titleFailed ? 'Click to try again.' : undefined,
                   icon: Sparkles,
                   loading: isTitleGenerating,
                   closeOnSelect: false,
@@ -680,12 +610,19 @@ export default function SidebarSessionItem({
                 {
                   key: 'copy',
                   label: copyLabel,
-                  description: copyState === 'error' ? 'Click to try again.' : undefined,
+                  description: copyFailed ? 'Click to try again.' : undefined,
                   icon: CopyStateIcon,
                   loading: isCopyPending,
                   closeOnSelect: false,
                   onSelect: handleCopyAction,
                 },
+                ...(canStartDerived ? [{
+                  key: 'derived',
+                  label: 'New derived session…',
+                  description: 'Works on a task in the background and reports back here.',
+                  icon: GitBranchPlus,
+                  onSelect: startDerived,
+                }] : []),
                 ...(!sessionView.isCursorSession ? [{
                   key: 'archive',
                   label: 'Archive session',

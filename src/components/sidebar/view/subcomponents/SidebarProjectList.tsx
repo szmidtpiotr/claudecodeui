@@ -2,7 +2,7 @@ import { useEffect } from 'react';
 import type { TFunction } from 'i18next';
 
 import type { LoadingProgress, Project, ProjectSession, LLMProvider } from '../../../../types/app';
-import type { MCPServerStatus, SessionMoveConfirmation, SessionWithProvider } from '../../types/types';
+import type { MCPServerStatus, SessionMoveConfirmation, SessionWithProvider, DerivedSessionTarget } from '../../types/types';
 
 import SidebarProjectItem from './SidebarProjectItem';
 import SidebarProjectsState from './SidebarProjectsState';
@@ -54,6 +54,7 @@ export type SidebarProjectListProps = {
   pinnedSessionIds: Set<string>;
   onTogglePin: (sessionId: string) => void;
   attentionSessionIds?: Set<string>;
+  onNewDerivedSession?: (target: DerivedSessionTarget) => void;
   runningSessionIds?: Set<string>;
   t: TFunction;
 };
@@ -99,6 +100,7 @@ export default function SidebarProjectList({
   pinnedSessionIds,
   onTogglePin,
   attentionSessionIds,
+  onNewDerivedSession,
   runningSessionIds,
   t,
 }: SidebarProjectListProps) {
@@ -169,6 +171,7 @@ export default function SidebarProjectList({
               pinnedSessionIds={pinnedSessionIds}
               onTogglePin={onTogglePin}
               attentionSessionIds={attentionSessionIds}
+              onNewDerivedSession={onNewDerivedSession}
               runningSessionIds={runningSessionIds}
               t={t}
             />

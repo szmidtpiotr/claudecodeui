@@ -153,6 +153,13 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ upToMessageId, title }),
     }),
+  // Starts a derived session by hand: it works on `task` in the background and
+  // reports back to the parent session.
+  createDerivedSession: (sessionId, { title, task }) =>
+    authenticatedFetch(`/api/providers/sessions/${encodeURIComponent(sessionId)}/derived`, {
+      method: 'POST',
+      body: JSON.stringify({ title, task }),
+    }),
   renameSession: (sessionId, summary) =>
     authenticatedFetch(`/api/providers/sessions/${sessionId}`, {
       method: 'PUT',

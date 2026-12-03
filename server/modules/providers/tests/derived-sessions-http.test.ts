@@ -3,16 +3,15 @@ import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 
 import { closeConnection, initializeDatabase, sessionsDb } from '@/modules/database/index.js';
 import { UNKNOWN_RUN_OPTIONS_MESSAGE } from '@/modules/providers/list/claude/claude-derived-sessions-mcp.js';
-import { sanitizeChatRunOptions } from '@/modules/websocket/services/shell-websocket.service.js';
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
-
+import { sanitizeChatRunOptions } from '@/modules/websocket/index.js';
 import {
   answerHook,
   configureTerminalLinkOpener,
@@ -183,7 +182,7 @@ test('the terminal gets the same tools as the chat; send_to_parent_session only 
 
     const rootClient = await connect(base, authFor('root'));
     const rootTools = (await rootClient.listTools()).tools.map((t) => t.name).sort();
-    assert.deepEqual(rootTools, ['create_derived_session', 'get_derived_session_status', 'list_derived_sessions', 'send_to_derived_session']);
+    assert.deepEqual(rootTools, ['archive_sessions', 'create_derived_session', 'get_derived_session_status', 'list_derived_sessions', 'send_to_derived_session']);
     await rootClient.close();
 
     const childClient = await connect(base, authFor('child'));

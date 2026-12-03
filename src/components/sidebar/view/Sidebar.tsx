@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { useDeviceSettings } from '../../../hooks/useDeviceSettings';
@@ -11,13 +11,14 @@ import { useTaskMaster } from '../../../contexts/TaskMasterContext';
 import { usePaletteOps } from '../../../contexts/PaletteOpsContext';
 import { useTasksSettings } from '../../../contexts/TasksSettingsContext';
 import type { Project, LLMProvider } from '../../../types/app';
-import type { MCPServerStatus, SidebarProps } from '../types/types';
+import type { DerivedSessionTarget, MCPServerStatus, SidebarProps } from '../types/types';
 import type { UnreadSessionEntry } from '../../../hooks/useUnreadSessions';
 
 import SidebarCollapsed from './subcomponents/SidebarCollapsed';
 import SidebarContent from './subcomponents/SidebarContent';
 import SidebarModals from './subcomponents/SidebarModals';
-import SidebarRecentSessions, { type RecentSessionEntry } from './subcomponents/SidebarRecentSessions';
+import SidebarRecentSessions, { type RecentSessionActions, type RecentSessionEntry } from './subcomponents/SidebarRecentSessions';
+import NewDerivedSessionDialog from './subcomponents/NewDerivedSessionDialog';
 import type { SidebarProjectListProps } from './subcomponents/SidebarProjectList';
 
 type TaskMasterSidebarContext = {
@@ -58,6 +59,7 @@ function Sidebar({
   const paletteOps = usePaletteOps();
   const { unreadEntries, unreadCount, markRead, togglePin, pinnedSessionIds } = useUnreadSessions(projects);
   const runningSessionIds = useRunningSessionIds();
+  const [derivedTarget, setDerivedTarget] = useState<DerivedSessionTarget | null>(null);
 
   const {
     isSidebarCollapsed,
@@ -247,12 +249,42 @@ function Sidebar({
     pinnedSessionIds,
     onTogglePin: togglePin,
     attentionSessionIds,
+    onNewDerivedSession: setDerivedTarget,
     runningSessionIds,
     t,
   };
 
+  // A derived session started from the sidebar opens right away, so its
+  // progress is visible; it nests under its parent once the list refreshes.
+  const handleDerivedSessionCreated = (sessionId: string, target: DerivedSessionTarget) => {
+    handleUnreadSessionClick({
+      sessionId,
+      sessionName: '',
+      projectId: target.projectId,
+      projectName: '',
+      lastActivity: new Date().toISOString(),
+      provider: 'claude',
+      pinned: false,
+    });
+  };
+
+  const recentSessionActions: RecentSessionActions = {
+    onTogglePin: togglePin,
+    onRename: (projectId, sessionId, summary, provider) => {
+      void updateSessionSummary(projectId, sessionId, summary, provider);
+    },
+    onArchive: archiveSession,
+    onDelete: showDeleteSessionConfirmation,
+    onNewDerivedSession: setDerivedTarget,
+  };
+
   return (
     <>
+        <NewDerivedSessionDialog
+          target={derivedTarget}
+          onClose={() => setDerivedTarget(null)}
+          onCreated={handleDerivedSessionCreated}
+        />
         <SidebarModals
           projects={projects}
         showSettings={showSettings}
@@ -381,9 +413,11 @@ function Sidebar({
                 projects={projects}
                 runningSessionIds={runningSessionIds}
                 unreadSessionIds={unreadSessionIds}
+                pinnedSessionIds={pinnedSessionIds}
                 selectedSession={selectedSession}
                 currentTime={currentTime}
                 onSessionClick={handleRecentSessionClick}
+                actions={recentSessionActions}
                 t={t}
               />
             )}

@@ -6,6 +6,9 @@ import { providerModelsService } from '@/modules/providers/services/provider-mod
 import { providerSkillsService } from '@/modules/providers/services/skills.service.js';
 import { sessionConversationsSearchService } from '@/modules/providers/services/session-conversations-search.service.js';
 import { forkClaudeSessionById } from '@/modules/providers/services/session-fork.service.js';
+import { checkDerivedSessionGuardrails } from '@/modules/providers/list/claude/claude-fork-utils.js';
+import { createFreshDerivedSession, resolveChatRunOptions } from '@/modules/providers/services/derived-sessions.service.js';
+import { sessionsDb } from '@/modules/database/index.js';
 import { sessionTitleService } from '@/modules/providers/services/session-title.service.js';
 import { sessionsService } from '@/modules/providers/services/sessions.service.js';
 import type {
@@ -522,6 +525,48 @@ router.post(
     const { upToMessageId, title } = parseForkRequest(req.body);
     const result = await forkClaudeSessionById({ sessionId, upToMessageId, title });
     res.json(createApiSuccessResponse(result));
+  }),
+);
+
+// Starts a derived session by hand (the sidebar's "New derived session"): the
+// same thing the agent's create_derived_session tool does — a fresh session in
+// the parent's project works on `task` in the background and its final reply
+// goes back to the parent. It runs with the permission mode and tools the
+// parent last used in the chat; without them it is refused, because nobody
+// could approve its tool calls.
+router.post(
+  '/sessions/:sessionId/derived',
+  asyncHandler(async (req: Request, res: Response) => {
+    const sessionId = parseSessionId(req.params.sessionId);
+    const body = req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>) : {};
+    const title = typeof body.title === 'string' ? body.title.trim().slice(0, 200) : '';
+    const task = typeof body.task === 'string' ? body.task.trim().slice(0, 20000) : '';
+    if (!title || !task) {
+      throw new AppError('A derived session needs a title and a task.', { code: 'DERIVED_BAD_INPUT', statusCode: 400 });
+    }
+    const refusal = checkDerivedSessionGuardrails({
+      createdThisTurn: 0,
+      currentDepth: sessionsDb.getSessionAncestorIds(sessionId).length,
+    });
+    if (refusal) {
+      throw new AppError(refusal, { code: 'DERIVED_LIMIT', statusCode: 409 });
+    }
+    const runOptions = resolveChatRunOptions(sessionId);
+    if (!runOptions) {
+      throw new AppError(
+        'The permission mode of this session is not known yet. Send one message in it from the Chat tab, then try again.',
+        { code: 'DERIVED_RUN_OPTIONS_UNKNOWN', statusCode: 409 },
+      );
+    }
+    const user = (req as Request & { user?: { id?: string | number } }).user;
+    const created = createFreshDerivedSession({
+      parentSessionId: sessionId,
+      title,
+      task,
+      runOptions: runOptions.options,
+      userId: user?.id ?? null,
+    });
+    res.json(createApiSuccessResponse(created));
   }),
 );
 

@@ -573,3 +573,33 @@ test('child and parent messages and the task prompt round-trip', () => {
   assert.equal(parseDerivedSessionPrompt('hello'), null);
   assert.equal(parseDerivedReportMessage(prompt), null);
 });
+
+test('archive_sessions archives sessions of this project, refusing the current, foreign, archived and running ones', async () => {
+  await withIsolatedDatabase(async () => {
+    sessionsDb.createSession('root', 'claude', PROJECT, 'Root');
+    sessionsDb.createSession('old', 'claude', PROJECT, 'Old');
+    sessionsDb.createSession('gone', 'claude', PROJECT, 'Gone');
+    sessionsDb.updateSessionIsArchived('gone', true);
+    sessionsDb.createSession('other', 'claude', '/workspace/other', 'Other project');
+    sessionsDb.createSession('busy', 'claude', PROJECT, 'Busy');
+    const runtime = fakeRuntime();
+    runtime.active.add('busy');
+
+    const result = await handlersFor('root').archiveSessions({ sessionIds: ['old', 'old', 'root', 'other', 'gone', 'busy', 'missing'] });
+    const body = parse(result);
+
+    assert.deepEqual(body.archived, ['old']);
+    assert.equal(sessionsDb.getSessionById('old')?.isArchived, 1);
+    assert.deepEqual(
+      body.refused.map((entry: { sessionId: string }) => entry.sessionId),
+      ['root', 'other', 'gone', 'busy', 'missing'],
+    );
+    assert.equal(sessionsDb.getSessionById('root')?.isArchived, 0);
+    assert.equal(sessionsDb.getSessionById('other')?.isArchived, 0);
+    assert.equal(sessionsDb.getSessionById('busy')?.isArchived, 0);
+    assert.ok(!result.isError);
+
+    const nothing = await handlersFor('root').archiveSessions({ sessionIds: ['root'] });
+    assert.equal(nothing.isError, true);
+  });
+});

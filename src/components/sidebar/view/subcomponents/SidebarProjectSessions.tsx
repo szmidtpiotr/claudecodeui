@@ -1,12 +1,12 @@
-import { useEffect, useMemo, useState } from 'react';
-import { ChevronRight, Plus } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { ChevronRight, ChevronsDownUp, ChevronsUpDown, Plus } from 'lucide-react';
 import type { TFunction } from 'i18next';
 
 import { ancestorIdsInTree, buildSessionTree, hideCollapsedRows } from '../../../../../shared/sessionTree';
 
 import { Button } from '../../../../shared/view/ui';
 import type { Project, ProjectSession, LLMProvider } from '../../../../types/app';
-import type { SessionWithProvider } from '../../types/types';
+import type { SessionWithProvider, DerivedSessionTarget } from '../../types/types';
 
 import SidebarSessionItem from './SidebarSessionItem';
 
@@ -40,11 +40,12 @@ type SidebarProjectSessionsProps = {
   pinnedSessionIds: Set<string>;
   onTogglePin: (sessionId: string) => void;
   attentionSessionIds?: Set<string>;
+  onNewDerivedSession?: (target: DerivedSessionTarget) => void;
   runningSessionIds?: Set<string>;
   t: TFunction;
 };
 
-const FORK_INDENT_PX = 12;
+const FORK_INDENT_PX = 14;
 const MAX_FORK_INDENT_DEPTH = 4;
 const COLLAPSED_FORKS_STORAGE_KEY = 'sidebar-collapsed-forks';
 
@@ -109,6 +110,7 @@ export default function SidebarProjectSessions({
   pinnedSessionIds,
   onTogglePin,
   attentionSessionIds,
+  onNewDerivedSession,
   runningSessionIds,
   t,
 }: SidebarProjectSessionsProps) {
@@ -138,14 +140,21 @@ export default function SidebarProjectSessions({
   const selectedAncestors = useMemo(() => ancestorIdsInTree(treeRows, selectedSessionId), [treeRows, selectedSessionId]);
 
   // Opening a derived session reveals it even if its branch was collapsed.
+  // Only when the open session changes (or its ancestors first load): reacting
+  // to every collapse would reopen a branch the user just collapsed above the
+  // session they have open.
+  const revealedForRef = useRef<string | null>(null);
   useEffect(() => {
-    if (![...selectedAncestors].some((id) => collapsedForks.has(id))) return;
+    const key = selectedSessionId ? `${selectedSessionId}|${[...selectedAncestors].join(',')}` : null;
+    if (key === revealedForRef.current) return;
+    revealedForRef.current = key;
     setCollapsedForks((previous) => {
+      if (![...selectedAncestors].some((id) => previous.has(id))) return previous;
       const next = new Set([...previous].filter((id) => !selectedAncestors.has(id)));
       writeCollapsedForks(next);
       return next;
     });
-  }, [selectedAncestors, collapsedForks]);
+  }, [selectedSessionId, selectedAncestors]);
 
   const toggleForkBranch = (sessionId: string) => {
     setCollapsedForks((previous) => {
@@ -159,6 +168,36 @@ export default function SidebarProjectSessions({
 
   const visibleRows = useMemo(() => hideCollapsedRows(treeRows, collapsedForks), [treeRows, collapsedForks]);
   const hasForks = treeRows.some((row) => row.hasChildren);
+
+  // How many sessions a collapsed branch hides (shown under its chevron).
+  // Rows come in depth-first order, so a row's descendants follow it until the
+  // depth drops back to its own.
+  const descendantCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    treeRows.forEach((row, index) => {
+      if (!row.hasChildren) return;
+      let count = 0;
+      for (let next = index + 1; next < treeRows.length && treeRows[next].depth > row.depth; next += 1) count += 1;
+      counts.set(row.session.id, count);
+    });
+    return counts;
+  }, [treeRows]);
+
+  const branchIds = useMemo(() => treeRows.filter((row) => row.hasChildren).map((row) => row.session.id), [treeRows]);
+  const allBranchesCollapsed = branchIds.length > 0 && branchIds.every((id) => collapsedForks.has(id));
+
+  // Collapses every branch of this project at once, or opens them all.
+  const toggleAllBranches = () => {
+    setCollapsedForks((previous) => {
+      const next = new Set(previous);
+      for (const id of branchIds) {
+        if (allBranchesCollapsed) next.delete(id);
+        else next.add(id);
+      }
+      writeCollapsedForks(next);
+      return next;
+    });
+  };
 
   if (!isExpanded) {
     return null;
@@ -190,6 +229,20 @@ export default function SidebarProjectSessions({
         <Plus className="h-3 w-3" />
         {t('sessions.newSession')}
       </Button>
+
+      {hasForks && (
+        <button
+          type="button"
+          className="flex w-full items-center gap-1 rounded px-2 py-0.5 text-[11px] text-muted-foreground hover:bg-accent/50 hover:text-foreground"
+          onClick={toggleAllBranches}
+          aria-pressed={allBranchesCollapsed}
+        >
+          {allBranchesCollapsed ? <ChevronsUpDown className="h-3 w-3" /> : <ChevronsDownUp className="h-3 w-3" />}
+          {allBranchesCollapsed
+            ? t('sessions.expandAllForks', 'Expand derived sessions')
+            : t('sessions.collapseAllForks', 'Collapse derived sessions')}
+        </button>
+      )}
 
       {!initialSessionsLoaded ? (
         <SessionListSkeleton />
@@ -234,17 +287,24 @@ export default function SidebarProjectSessions({
                   hasChildren ? (
                     <button
                       type="button"
-                      className="relative flex w-3 flex-shrink-0 items-center justify-center rounded text-foreground/60 hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      className="relative z-10 flex w-5 flex-shrink-0 flex-col items-center justify-center gap-0.5 rounded text-foreground/60 hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                       aria-expanded={!isCollapsed}
-                      title={isCollapsed ? t('sessions.expandForks') : t('sessions.collapseForks')}
+                      title={isCollapsed
+                        ? `${t('sessions.expandForks')} (${descendantCounts.get(session.id) ?? 0})`
+                        : t('sessions.collapseForks')}
                       aria-label={isCollapsed
                         ? t('sessions.expandForksFor', { session: sessionLabel })
                         : t('sessions.collapseForksFor', { session: sessionLabel })}
                       onClick={() => toggleForkBranch(session.id)}
                     >
-                      <ChevronRight className={`h-3 w-3 transition-transform ${isCollapsed ? '' : 'rotate-90'}`} strokeWidth={2.5} aria-hidden="true" />
+                      <ChevronRight className={`h-3.5 w-3.5 transition-transform ${isCollapsed ? '' : 'rotate-90'}`} strokeWidth={2.5} aria-hidden="true" />
+                      {isCollapsed && (
+                        <span className="text-[9px] font-semibold leading-none tabular-nums">
+                          {descendantCounts.get(session.id) ?? 0}
+                        </span>
+                      )}
                     </button>
-                  ) : <span className="w-3 flex-shrink-0" aria-hidden="true" />
+                  ) : <span className="w-5 flex-shrink-0" aria-hidden="true" />
                 )}
                 {session.derivedRunning && (
                   <span
@@ -273,6 +333,7 @@ export default function SidebarProjectSessions({
                     isPinned={pinnedSessionIds.has(session.id)}
                     onTogglePin={onTogglePin}
                     needsAttention={attentionSessionIds?.has(session.id) ?? false}
+                    onNewDerivedSession={onNewDerivedSession}
                     isRunning={(runningSessionIds?.has(session.id) ?? false) || session.derivedRunning === true}
                     t={t}
                   />

@@ -1,4 +1,21 @@
-import { ChevronDown, ChevronRight, Loader2, Minus, Plus, X } from 'lucide-react';
+import {
+  Archive,
+  Check,
+  ChevronDown,
+  ChevronRight,
+  Copy,
+  Edit2,
+  GitBranchPlus,
+  Loader2,
+  Minus,
+  MoreHorizontal,
+  Pin,
+  PinOff,
+  Plus,
+  Sparkles,
+  Trash2,
+  X,
+} from 'lucide-react';
 import { useMemo, useState } from 'react';
 import type { TFunction } from 'i18next';
 
@@ -6,6 +23,9 @@ import { cn } from '../../../../lib/utils';
 import type { LLMProvider, Project, ProjectSession } from '../../../../types/app';
 import { formatCompactAge } from '../../utils/utils';
 import SessionProviderLogo from '../../../llm-logo-provider/SessionProviderLogo';
+import { ActionMenu, Button, Dialog, DialogContent, DialogTitle } from '../../../../shared/view/ui';
+import { useSessionMenuActions } from '../../hooks/useSessionMenuActions';
+import type { DerivedSessionTarget } from '../../types/types';
 
 export type RecentSessionEntry = {
   sessionId: string;
@@ -17,13 +37,24 @@ export type RecentSessionEntry = {
   isRunning: boolean;
 };
 
+/** What the "..." menu of a recent session can do; the same as in the project list. */
+export type RecentSessionActions = {
+  onTogglePin: (sessionId: string) => void;
+  onRename: (projectId: string, sessionId: string, summary: string, provider: LLMProvider) => void;
+  onArchive: (sessionId: string) => void;
+  onDelete: (projectId: string, sessionId: string, sessionTitle: string, provider: LLMProvider) => void;
+  onNewDerivedSession?: (target: DerivedSessionTarget) => void;
+};
+
 type SidebarRecentSessionsProps = {
   projects: Project[];
   runningSessionIds: Set<string>;
   unreadSessionIds: Set<string>;
+  pinnedSessionIds: Set<string>;
   selectedSession: ProjectSession | null;
   currentTime: Date;
   onSessionClick: (entry: RecentSessionEntry) => void;
+  actions: RecentSessionActions;
   t: TFunction;
 };
 
@@ -132,9 +163,11 @@ export default function SidebarRecentSessions({
   projects,
   runningSessionIds,
   unreadSessionIds,
+  pinnedSessionIds,
   selectedSession,
   currentTime,
   onSessionClick,
+  actions,
   t,
 }: SidebarRecentSessionsProps) {
   const [count, setCount] = useState(readCount);
@@ -225,59 +258,225 @@ export default function SidebarRecentSessions({
           <p className="px-2 py-2 text-xs text-muted-foreground">{t('recentSessions.empty', 'No sessions yet.')}</p>
         ) : (
           <div className="mt-1 space-y-0.5">
-            {visible.map((entry) => {
-              const isSelected = selectedSession?.id === entry.sessionId;
-              const isUnread = !isSelected && unreadSessionIds.has(entry.sessionId);
-              return (
-                <div
-                  key={entry.sessionId}
-                  className={cn(
-                    'group flex items-center rounded-lg transition-colors',
-                    isSelected ? 'bg-primary/10 text-foreground' : 'hover:bg-accent/50',
-                  )}
-                >
-                  <button
-                    type="button"
-                    className="flex min-w-0 flex-1 items-center gap-2 px-2 py-1.5 text-left"
-                    onClick={() => onSessionClick(entry)}
-                    title={`${entry.projectName} — ${entry.sessionName || t('projects.newSession')}`}
-                  >
-                    <div className="relative flex h-5 w-5 flex-shrink-0 items-center justify-center">
-                      {entry.isRunning ? (
-                        <Loader2 className="h-4 w-4 animate-spin text-blue-500" />
-                      ) : (
-                        <SessionProviderLogo provider={entry.provider} className="h-4 w-4" />
-                      )}
-                      {isUnread && <span className="absolute -right-0.5 -top-0.5 h-2 w-2 rounded-full bg-blue-500" />}
-                    </div>
-                    <div className="min-w-0 flex-1">
-                      <div className={cn('truncate text-sm', isUnread ? 'font-semibold' : 'font-medium')}>
-                        {entry.sessionName || t('projects.newSession')}
-                      </div>
-                      <div className="truncate text-[11px] text-muted-foreground">{entry.projectName}</div>
-                    </div>
-                    <span className="flex-shrink-0 text-[11px] tabular-nums text-muted-foreground">
-                      {entry.isRunning
-                        ? t('recentSessions.running', 'working')
-                        : formatCompactAge(entry.lastActivity, currentTime)}
-                    </span>
-                  </button>
-                  {!entry.isRunning && (
-                    <button
-                      type="button"
-                      className="mr-1 flex h-6 w-6 flex-shrink-0 items-center justify-center rounded-md text-muted-foreground/60 transition-opacity hover:bg-accent hover:text-foreground md:opacity-0 md:focus:opacity-100 md:group-hover:opacity-100"
-                      onClick={() => hideSession(entry.sessionId)}
-                      title={t('recentSessions.hide', 'Remove from recent sessions (comes back when there is new activity)')}
-                      aria-label={t('recentSessions.hide', 'Remove from recent sessions (comes back when there is new activity)')}
-                    >
-                      <X className="h-3 w-3" />
-                    </button>
-                  )}
-                </div>
-              );
-            })}
+            {visible.map((entry) => (
+              <RecentSessionRow
+                key={entry.sessionId}
+                entry={entry}
+                isSelected={selectedSession?.id === entry.sessionId}
+                isUnread={selectedSession?.id !== entry.sessionId && unreadSessionIds.has(entry.sessionId)}
+                isPinned={pinnedSessionIds.has(entry.sessionId)}
+                currentTime={currentTime}
+                onSessionClick={onSessionClick}
+                onHide={hideSession}
+                actions={actions}
+                t={t}
+              />
+            ))}
           </div>
         ))}
+    </div>
+  );
+}
+
+type RecentSessionRowProps = {
+  entry: RecentSessionEntry;
+  isSelected: boolean;
+  isUnread: boolean;
+  isPinned: boolean;
+  currentTime: Date;
+  onSessionClick: (entry: RecentSessionEntry) => void;
+  onHide: (sessionId: string) => void;
+  actions: RecentSessionActions;
+  t: TFunction;
+};
+
+function RecentSessionRow({
+  entry,
+  isSelected,
+  isUnread,
+  isPinned,
+  currentTime,
+  onSessionClick,
+  onHide,
+  actions,
+  t,
+}: RecentSessionRowProps) {
+  const menu = useSessionMenuActions(entry.sessionId, entry.provider);
+  const [isRenaming, setIsRenaming] = useState(false);
+  const [renameValue, setRenameValue] = useState('');
+  const displayName = entry.sessionName || t('projects.newSession');
+  const isCursorSession = entry.provider === 'cursor';
+  const canStartDerived = Boolean(actions.onNewDerivedSession) && entry.provider === 'claude';
+  const CopyStateIcon = menu.isCopied ? Check : Copy;
+
+  const saveRename = () => {
+    const summary = renameValue.trim();
+    if (summary) {
+      actions.onRename(entry.projectId, entry.sessionId, summary, entry.provider);
+    }
+    setIsRenaming(false);
+  };
+
+  return (
+    <div
+      className={cn(
+        'group flex items-center rounded-lg transition-colors',
+        isSelected ? 'bg-primary/10 text-foreground' : 'hover:bg-accent/50',
+      )}
+    >
+      {/* A real link, so a middle click or Ctrl+click opens the session in a new tab. */}
+      <a
+        href={`/session/${entry.sessionId}`}
+        className="flex min-w-0 flex-1 items-center gap-2 px-2 py-1.5 text-left"
+        onClick={(event) => {
+          if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
+          event.preventDefault();
+          onSessionClick(entry);
+        }}
+        title={`${entry.projectName} — ${displayName}`}
+      >
+        <div className="relative flex h-5 w-5 flex-shrink-0 items-center justify-center">
+          {entry.isRunning ? (
+            <Loader2 className="h-4 w-4 animate-spin text-blue-500" />
+          ) : (
+            <SessionProviderLogo provider={entry.provider} className="h-4 w-4" />
+          )}
+          {isUnread && <span className="absolute -right-0.5 -top-0.5 h-2 w-2 rounded-full bg-blue-500" />}
+        </div>
+        <div className="min-w-0 flex-1">
+          <div
+            className={cn(
+              'truncate text-sm',
+              isUnread ? 'font-semibold' : 'font-medium',
+              isPinned && 'text-amber-400',
+            )}
+          >
+            {displayName}
+          </div>
+          <div className="truncate text-[11px] text-muted-foreground">{entry.projectName}</div>
+        </div>
+        <span className="flex-shrink-0 text-[11px] tabular-nums text-muted-foreground">
+          {entry.isRunning
+            ? t('recentSessions.running', 'working')
+            : formatCompactAge(entry.lastActivity, currentTime)}
+        </span>
+      </a>
+
+      <div className="flex flex-shrink-0 items-center md:opacity-0 md:focus-within:opacity-100 md:group-hover:opacity-100">
+        <ActionMenu
+          label="Session options"
+          ariaLabel={`Session options for ${displayName}`}
+          icon={MoreHorizontal}
+          iconOnly
+          portal
+          variant="ghost"
+          size="icon"
+          onOpenChange={menu.setOptionsOpen}
+          triggerClassName="h-6 w-6 text-muted-foreground hover:bg-accent hover:text-foreground"
+          menuClassName="w-[260px] rounded-xl p-1.5 shadow-xl"
+          header={(
+            <div className="mb-1 border-b border-border px-3 py-2">
+              <p className="truncate text-xs font-medium text-foreground" title={displayName}>{displayName}</p>
+              <p className="mt-0.5 truncate text-[11px] text-muted-foreground">
+                {menu.providerLabel} session · {entry.projectName}
+              </p>
+            </div>
+          )}
+          items={[
+            {
+              key: 'rename',
+              label: 'Rename session',
+              icon: Edit2,
+              onSelect: () => {
+                setRenameValue(entry.sessionName);
+                setIsRenaming(true);
+              },
+            },
+            {
+              key: 'generate-title',
+              label: menu.titleLabel,
+              description: menu.titleFailed ? 'Click to try again.' : undefined,
+              icon: Sparkles,
+              loading: menu.isTitleGenerating,
+              closeOnSelect: false,
+              onSelect: () => {
+                void menu.regenerateTitle();
+              },
+            },
+            {
+              key: 'pin',
+              label: isPinned ? 'Unpin session' : 'Pin to top',
+              icon: isPinned ? PinOff : Pin,
+              onSelect: () => actions.onTogglePin(entry.sessionId),
+            },
+            {
+              key: 'copy',
+              label: menu.copyLabel,
+              description: menu.copyFailed ? 'Click to try again.' : undefined,
+              icon: CopyStateIcon,
+              loading: menu.isCopyPending,
+              closeOnSelect: false,
+              onSelect: menu.handleCopyAction,
+            },
+            ...(canStartDerived ? [{
+              key: 'derived',
+              label: 'New derived session…',
+              description: 'Works on a task in the background and reports back here.',
+              icon: GitBranchPlus,
+              onSelect: () => actions.onNewDerivedSession?.({
+                sessionId: entry.sessionId,
+                sessionTitle: displayName,
+                projectId: entry.projectId,
+              }),
+            }] : []),
+            ...(!isCursorSession ? [{
+              key: 'archive',
+              label: 'Archive session',
+              icon: Archive,
+              showDividerBefore: true,
+              onSelect: () => actions.onArchive(entry.sessionId),
+            }, {
+              key: 'delete',
+              label: 'Delete session',
+              icon: Trash2,
+              isDanger: true,
+              onSelect: () => actions.onDelete(entry.projectId, entry.sessionId, displayName, entry.provider),
+            }] : []),
+          ]}
+        />
+        {!entry.isRunning && (
+          <button
+            type="button"
+            className="mr-1 flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground/60 hover:bg-accent hover:text-foreground"
+            onClick={() => onHide(entry.sessionId)}
+            title={t('recentSessions.hide', 'Remove from recent sessions (comes back when there is new activity)')}
+            aria-label={t('recentSessions.hide', 'Remove from recent sessions (comes back when there is new activity)')}
+          >
+            <X className="h-3 w-3" />
+          </button>
+        )}
+      </div>
+
+      <Dialog open={isRenaming} onOpenChange={(open) => { if (!open) setIsRenaming(false); }}>
+        <DialogContent className="w-[min(24rem,calc(100vw-2rem))] p-4">
+          <DialogTitle>{t('tooltips.editSessionName')}</DialogTitle>
+          <p className="mb-2 text-sm font-medium text-foreground">{t('tooltips.editSessionName')}</p>
+          <input
+            type="text"
+            value={renameValue}
+            onChange={(event) => setRenameValue(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter') saveRename();
+            }}
+            className="w-full rounded-md border border-border bg-background px-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-primary"
+            autoFocus
+          />
+          <div className="mt-3 flex justify-end gap-2">
+            <Button variant="ghost" onClick={() => setIsRenaming(false)}>{t('tooltips.cancel')}</Button>
+            <Button onClick={saveRename}>{t('tooltips.save')}</Button>
+          </div>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

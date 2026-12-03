@@ -8,6 +8,13 @@ export type SessionWithProvider = ProjectSession & {
   __provider: LLMProvider;
 };
 
+/** The session a "New derived session" dialog starts from. */
+export type DerivedSessionTarget = {
+  sessionId: string;
+  sessionTitle: string;
+  projectId: string;
+};
+
 export type ArchivedSessionListItem = {
   sessionId: string;
   provider: LLMProvider;
