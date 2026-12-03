@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronRight, ChevronsDownUp, ChevronsUpDown, Plus } from 'lucide-react';
+import { ChevronDown, ChevronRight, ChevronsDownUp, ChevronsUpDown, Plus } from 'lucide-react';
 import type { TFunction } from 'i18next';
 
 import { ancestorIdsInTree, buildSessionTree, hideCollapsedRows } from '../../../../../shared/sessionTree';
-
+import { parseActivityTime, splitInactiveFamilies } from '../../../../../shared/sessionTidy';
+import { useSessionTidySettings } from '../../../../hooks/useSessionTidySettings';
 import { Button } from '../../../../shared/view/ui';
 import type { Project, ProjectSession, LLMProvider } from '../../../../types/app';
 import type { SessionWithProvider, DerivedSessionTarget } from '../../types/types';
@@ -49,9 +50,12 @@ const FORK_INDENT_PX = 14;
 const MAX_FORK_INDENT_DEPTH = 4;
 const COLLAPSED_FORKS_STORAGE_KEY = 'sidebar-collapsed-forks';
 
-function readCollapsedForks(): Set<string> {
+const EXPANDED_OLDER_STORAGE_KEY = 'sidebar-expanded-older';
+const HOUR_MS = 60 * 60 * 1000;
+
+function readIdSet(key: string): Set<string> {
   try {
-    const raw = localStorage.getItem(COLLAPSED_FORKS_STORAGE_KEY);
+    const raw = localStorage.getItem(key);
     const parsed = raw ? JSON.parse(raw) : [];
     return new Set(Array.isArray(parsed) ? parsed.filter((id): id is string => typeof id === 'string') : []);
   } catch {
@@ -59,13 +63,21 @@ function readCollapsedForks(): Set<string> {
   }
 }
 
-function writeCollapsedForks(ids: Set<string>): void {
+function writeIdSet(key: string, ids: Set<string>): void {
   try {
     // Bounded so ids of long-gone sessions cannot grow the entry forever.
-    localStorage.setItem(COLLAPSED_FORKS_STORAGE_KEY, JSON.stringify([...ids].slice(-500)));
+    localStorage.setItem(key, JSON.stringify([...ids].slice(-500)));
   } catch {
-    // Storage unavailable (private mode): collapse state just is not kept.
+    // Storage unavailable (private mode): the state just is not kept.
   }
+}
+
+function readCollapsedForks(): Set<string> {
+  return readIdSet(COLLAPSED_FORKS_STORAGE_KEY);
+}
+
+function writeCollapsedForks(ids: Set<string>): void {
+  writeIdSet(COLLAPSED_FORKS_STORAGE_KEY, ids);
 }
 
 function SessionListSkeleton() {
@@ -166,7 +178,49 @@ export default function SidebarProjectSessions({
     });
   };
 
-  const visibleRows = useMemo(() => hideCollapsedRows(treeRows, collapsedForks), [treeRows, collapsedForks]);
+  // Quiet families fold under "Older sessions" (whole families, so a busy
+  // fork keeps its parent in view). Pinned, running, attention and open
+  // sessions never fold.
+  const { settings: tidySettings } = useSessionTidySettings();
+  const keepVisibleIds = useMemo(() => {
+    const ids = new Set<string>(pinnedSessionIds);
+    runningSessionIds?.forEach((id) => ids.add(id));
+    attentionSessionIds?.forEach((id) => ids.add(id));
+    if (selectedSessionId) ids.add(selectedSessionId);
+    for (const session of sessions) if (session.derivedRunning === true) ids.add(session.id);
+    return ids;
+  }, [pinnedSessionIds, runningSessionIds, attentionSessionIds, selectedSessionId, sessions]);
+  const nowMs = currentTime.getTime();
+  const tidySplit = useMemo(
+    () => splitInactiveFamilies(treeRows, {
+      hideAfterMs: tidySettings.hideAfterHours * HOUR_MS,
+      now: nowMs,
+      activityOf: ({ session }) => parseActivityTime(
+        session.lastActivity || session.updated_at || session.createdAt || session.created_at,
+      ),
+      keepVisibleIds,
+    }),
+    [treeRows, tidySettings.hideAfterHours, nowMs, keepVisibleIds],
+  );
+  const projectKey = String(project.projectId ?? project.name);
+  const [olderExpanded, setOlderExpanded] = useState(() => readIdSet(EXPANDED_OLDER_STORAGE_KEY).has(projectKey));
+  const toggleOlder = () => {
+    const ids = readIdSet(EXPANDED_OLDER_STORAGE_KEY);
+    if (olderExpanded) ids.delete(projectKey);
+    else ids.add(projectKey);
+    writeIdSet(EXPANDED_OLDER_STORAGE_KEY, ids);
+    setOlderExpanded(!olderExpanded);
+  };
+  const hidingEnabled = tidySettings.hideAfterHours > 0;
+  // Sessions on pages not loaded yet are older than every loaded one.
+  const unloadedSessionCount = hasMoreSessions
+    ? Math.max(0, Number(project.sessionMeta?.total ?? sessions.length) - sessions.length)
+    : 0;
+  const olderCount = hidingEnabled ? tidySplit.olderSessionCount + unloadedSessionCount : 0;
+  const showOlder = olderExpanded || !hidingEnabled;
+
+  const visibleRows = useMemo(() => hideCollapsedRows(tidySplit.visibleRows, collapsedForks), [tidySplit.visibleRows, collapsedForks]);
+  const olderVisibleRows = useMemo(() => hideCollapsedRows(tidySplit.olderRows, collapsedForks), [tidySplit.olderRows, collapsedForks]);
   const hasForks = treeRows.some((row) => row.hasChildren);
 
   // How many sessions a collapsed branch hides (shown under its chevron).
@@ -197,6 +251,96 @@ export default function SidebarProjectSessions({
       writeCollapsedForks(next);
       return next;
     });
+  };
+
+  const renderRow = ({ session: treeSession, parentId, depth, hasChildren, isLastSibling, continuationDepths }: (typeof treeRows)[number]) => {
+    const session = treeSession as SessionWithProvider;
+    const indentDepth = Math.min(depth, MAX_FORK_INDENT_DEPTH);
+    const isCollapsed = collapsedForks.has(session.id);
+    const sessionLabel = String(session.summary || session.name || session.title || t('sessions.unnamed'));
+    return (
+      <div
+        key={session.id}
+        data-session-id={session.id}
+        data-parent-session-id={parentId ?? undefined}
+        className="relative flex min-w-0 items-stretch"
+        style={depth > 0 ? { paddingLeft: `${indentDepth * FORK_INDENT_PX}px` } : undefined}
+      >
+        {parentId && (
+          <span
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-y-0"
+            style={{ left: `${(indentDepth - 1) * FORK_INDENT_PX + FORK_INDENT_PX / 2}px`, width: `${FORK_INDENT_PX}px` }}
+          >
+            <span className={`absolute left-0 top-0 border-l border-muted-foreground/40 ${isLastSibling ? 'bottom-1/2' : 'bottom-0'}`} />
+            <span className="absolute left-0 top-1/2 border-t border-muted-foreground/40" style={{ width: hasChildren ? '6px' : '10px' }} />
+          </span>
+        )}
+        {continuationDepths.filter((ancestorDepth) => ancestorDepth <= MAX_FORK_INDENT_DEPTH).map((ancestorDepth) => (
+          <span
+            key={ancestorDepth}
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-y-0 border-l border-muted-foreground/40"
+            style={{ left: `${(ancestorDepth - 1) * FORK_INDENT_PX + FORK_INDENT_PX / 2}px` }}
+          />
+        ))}
+        {hasForks && (
+          hasChildren ? (
+            <button
+              type="button"
+              className="relative z-10 flex w-5 flex-shrink-0 flex-col items-center justify-center gap-0.5 rounded text-foreground/60 hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              aria-expanded={!isCollapsed}
+              title={isCollapsed
+                ? `${t('sessions.expandForks')} (${descendantCounts.get(session.id) ?? 0})`
+                : t('sessions.collapseForks')}
+              aria-label={isCollapsed
+                ? t('sessions.expandForksFor', { session: sessionLabel })
+                : t('sessions.collapseForksFor', { session: sessionLabel })}
+              onClick={() => toggleForkBranch(session.id)}
+            >
+              <ChevronRight className={`h-3.5 w-3.5 transition-transform ${isCollapsed ? '' : 'rotate-90'}`} strokeWidth={2.5} aria-hidden="true" />
+              {isCollapsed && (
+                <span className="text-[9px] font-semibold tabular-nums leading-none">
+                  {descendantCounts.get(session.id) ?? 0}
+                </span>
+              )}
+            </button>
+          ) : <span className="w-5 flex-shrink-0" aria-hidden="true" />
+        )}
+        {session.derivedRunning && (
+          <span
+            role="status"
+            aria-label={t('sessions.derivedRunning')}
+            title={t('sessions.derivedRunning')}
+            className="pointer-events-none absolute right-1 top-1 z-10 h-2 w-2 animate-pulse rounded-full bg-violet-500"
+          />
+        )}
+        <div className="min-w-0 flex-1">
+          <SidebarSessionItem
+            project={project}
+            session={session}
+            selectedSession={selectedSession}
+            currentTime={currentTime}
+            editingSession={editingSession}
+            editingSessionName={editingSessionName}
+            onEditingSessionNameChange={onEditingSessionNameChange}
+            onStartEditingSession={onStartEditingSession}
+            onCancelEditingSession={onCancelEditingSession}
+            onSaveEditingSession={onSaveEditingSession}
+            onProjectSelect={onProjectSelect}
+            onSessionSelect={onSessionSelect}
+            onDeleteSession={onDeleteSession}
+            onArchiveSession={onArchiveSession}
+            isPinned={pinnedSessionIds.has(session.id)}
+            onTogglePin={onTogglePin}
+            needsAttention={attentionSessionIds?.has(session.id) ?? false}
+            onNewDerivedSession={onNewDerivedSession}
+            isRunning={(runningSessionIds?.has(session.id) ?? false) || session.derivedRunning === true}
+            t={t}
+          />
+        </div>
+      </div>
+    );
   };
 
   if (!isExpanded) {
@@ -252,97 +396,23 @@ export default function SidebarProjectSessions({
         </div>
       ) : (
         <>
-          {visibleRows.map(({ session: treeSession, parentId, depth, hasChildren, isLastSibling, continuationDepths }) => {
-            const session = treeSession as SessionWithProvider;
-            const indentDepth = Math.min(depth, MAX_FORK_INDENT_DEPTH);
-            const isCollapsed = collapsedForks.has(session.id);
-            const sessionLabel = String(session.summary || session.name || session.title || t('sessions.unnamed'));
-            return (
-              <div
-                key={session.id}
-                data-session-id={session.id}
-                data-parent-session-id={parentId ?? undefined}
-                className="relative flex min-w-0 items-stretch"
-                style={depth > 0 ? { paddingLeft: `${indentDepth * FORK_INDENT_PX}px` } : undefined}
-              >
-                {parentId && (
-                  <span
-                    aria-hidden="true"
-                    className="pointer-events-none absolute inset-y-0"
-                    style={{ left: `${(indentDepth - 1) * FORK_INDENT_PX + FORK_INDENT_PX / 2}px`, width: `${FORK_INDENT_PX}px` }}
-                  >
-                    <span className={`absolute left-0 top-0 border-l border-muted-foreground/40 ${isLastSibling ? 'bottom-1/2' : 'bottom-0'}`} />
-                    <span className="absolute left-0 top-1/2 border-t border-muted-foreground/40" style={{ width: hasChildren ? '6px' : '10px' }} />
-                  </span>
-                )}
-                {continuationDepths.filter((ancestorDepth) => ancestorDepth <= MAX_FORK_INDENT_DEPTH).map((ancestorDepth) => (
-                  <span
-                    key={ancestorDepth}
-                    aria-hidden="true"
-                    className="pointer-events-none absolute inset-y-0 border-l border-muted-foreground/40"
-                    style={{ left: `${(ancestorDepth - 1) * FORK_INDENT_PX + FORK_INDENT_PX / 2}px` }}
-                  />
-                ))}
-                {hasForks && (
-                  hasChildren ? (
-                    <button
-                      type="button"
-                      className="relative z-10 flex w-5 flex-shrink-0 flex-col items-center justify-center gap-0.5 rounded text-foreground/60 hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                      aria-expanded={!isCollapsed}
-                      title={isCollapsed
-                        ? `${t('sessions.expandForks')} (${descendantCounts.get(session.id) ?? 0})`
-                        : t('sessions.collapseForks')}
-                      aria-label={isCollapsed
-                        ? t('sessions.expandForksFor', { session: sessionLabel })
-                        : t('sessions.collapseForksFor', { session: sessionLabel })}
-                      onClick={() => toggleForkBranch(session.id)}
-                    >
-                      <ChevronRight className={`h-3.5 w-3.5 transition-transform ${isCollapsed ? '' : 'rotate-90'}`} strokeWidth={2.5} aria-hidden="true" />
-                      {isCollapsed && (
-                        <span className="text-[9px] font-semibold leading-none tabular-nums">
-                          {descendantCounts.get(session.id) ?? 0}
-                        </span>
-                      )}
-                    </button>
-                  ) : <span className="w-5 flex-shrink-0" aria-hidden="true" />
-                )}
-                {session.derivedRunning && (
-                  <span
-                    role="status"
-                    aria-label={t('sessions.derivedRunning')}
-                    title={t('sessions.derivedRunning')}
-                    className="pointer-events-none absolute right-1 top-1 z-10 h-2 w-2 animate-pulse rounded-full bg-violet-500"
-                  />
-                )}
-                <div className="min-w-0 flex-1">
-                  <SidebarSessionItem
-                    project={project}
-                    session={session}
-                    selectedSession={selectedSession}
-                    currentTime={currentTime}
-                    editingSession={editingSession}
-                    editingSessionName={editingSessionName}
-                    onEditingSessionNameChange={onEditingSessionNameChange}
-                    onStartEditingSession={onStartEditingSession}
-                    onCancelEditingSession={onCancelEditingSession}
-                    onSaveEditingSession={onSaveEditingSession}
-                    onProjectSelect={onProjectSelect}
-                    onSessionSelect={onSessionSelect}
-                    onDeleteSession={onDeleteSession}
-                    onArchiveSession={onArchiveSession}
-                    isPinned={pinnedSessionIds.has(session.id)}
-                    onTogglePin={onTogglePin}
-                    needsAttention={attentionSessionIds?.has(session.id) ?? false}
-                    onNewDerivedSession={onNewDerivedSession}
-                    isRunning={(runningSessionIds?.has(session.id) ?? false) || session.derivedRunning === true}
-                    t={t}
-                  />
-                </div>
-              </div>
-            );
-          })}
+          {visibleRows.map(renderRow)}
 
-          {hasMoreSessions && (
+          {olderCount > 0 && (
+            <button
+              type="button"
+              className="flex w-full items-center gap-1 rounded px-2 py-1 text-[11px] text-muted-foreground hover:bg-accent/50 hover:text-foreground"
+              onClick={toggleOlder}
+              aria-expanded={olderExpanded}
+            >
+              {olderExpanded ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
+              {t('sessions.olderSessions', 'Older sessions')} ({olderCount})
+            </button>
+          )}
+
+          {showOlder && olderVisibleRows.map(renderRow)}
+
+          {hasMoreSessions && showOlder && (
             <Button
               variant="ghost"
               size="sm"

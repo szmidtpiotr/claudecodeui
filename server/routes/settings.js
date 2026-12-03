@@ -2,6 +2,11 @@ import express from 'express';
 
 import { apiKeysDb, appConfigDb, credentialsDb, notificationPreferencesDb, pushSubscriptionsDb } from '../modules/database/index.js';
 import { getPublicKey } from '../services/vapid-keys.js';
+import {
+  readSessionTidySettings,
+  sessionAutoArchiveService,
+  writeSessionTidySettings,
+} from '../modules/providers/services/session-auto-archive.service.js';
 import { createNotificationEvent, notifyUserIfEnabled } from '../services/notification-orchestrator.js';
 
 const router = express.Router();
@@ -340,6 +345,39 @@ router.put('/session-auto-title', async (req, res) => {
   } catch (error) {
     console.error('Error saving session auto-title setting:', error);
     res.status(500).json({ error: 'Failed to save session auto-title setting' });
+  }
+});
+
+// ===============================
+// Session Tidy (sidebar folding + auto-archive)
+// ===============================
+//
+// Global: the server-side archive job reads the same values the sidebar uses
+// to fold quiet sessions, so both live in app_config rather than per device.
+
+router.get('/session-tidy', async (req, res) => {
+  try {
+    res.json({ success: true, settings: readSessionTidySettings() });
+  } catch (error) {
+    console.error('Error reading session tidy settings:', error);
+    res.status(500).json({ error: 'Failed to read session tidy settings' });
+  }
+});
+
+router.put('/session-tidy', async (req, res) => {
+  try {
+    const { hideAfterHours, archiveAfterDays } = req.body || {};
+    const isWholeNumber = (value) => Number.isInteger(value) && value >= 0;
+    if (!isWholeNumber(hideAfterHours) || !isWholeNumber(archiveAfterDays)) {
+      return res.status(400).json({ error: 'hideAfterHours and archiveAfterDays must be whole numbers >= 0' });
+    }
+    const settings = writeSessionTidySettings({ hideAfterHours, archiveAfterDays });
+    // Apply a shorter archive window now instead of at the next periodic pass.
+    const { archived } = sessionAutoArchiveService.runOnce();
+    res.json({ success: true, settings, archived });
+  } catch (error) {
+    console.error('Error saving session tidy settings:', error);
+    res.status(500).json({ error: 'Failed to save session tidy settings' });
   }
 });
 

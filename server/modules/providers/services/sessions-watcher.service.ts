@@ -4,6 +4,7 @@ import { promises as fsPromises } from 'node:fs';
 
 import chokidar, { type FSWatcher } from 'chokidar';
 
+import { sessionAutoArchiveService } from '@/modules/providers/services/session-auto-archive.service.js';
 import { sessionPruneService } from '@/modules/providers/services/session-prune.service.js';
 import { sessionSynchronizerService } from '@/modules/providers/services/session-synchronizer.service.js';
 import { sessionTitleService } from '@/modules/providers/services/session-title.service.js';
@@ -322,6 +323,7 @@ export async function initializeSessionsWatcher(): Promise<void> {
   });
 
   sessionTitleService.startBacklogDrain();
+  sessionAutoArchiveService.start();
 
   for (const { provider, rootPath } of PROVIDER_WATCH_PATHS) {
     try {

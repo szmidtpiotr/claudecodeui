@@ -88,7 +88,13 @@ export const sessionsDb = {
          updated_at = excluded.updated_at,
          project_path = excluded.project_path,
          jsonl_path = excluded.jsonl_path,
-         isArchived = 0,
+         -- Only new activity brings an archived session back. A re-sync that
+         -- carries the same transcript time (a watcher re-firing, a metadata
+         -- touch) must not undo a manual or automatic archive.
+         isArchived = CASE
+           WHEN ? IS NULL OR sessions.updated_at IS NULL OR ? > sessions.updated_at THEN 0
+           ELSE sessions.isArchived
+         END,
          custom_name = COALESCE(excluded.custom_name, sessions.custom_name),
          name_source = COALESCE(excluded.name_source, sessions.name_source),
          parent_session_id = COALESCE(excluded.parent_session_id, sessions.parent_session_id)`
@@ -101,6 +107,8 @@ export const sessionsDb = {
       jsonlPath ?? null,
       parentSessionId && parentSessionId !== sessionId ? parentSessionId : null,
       createdAtValue,
+      updatedAtValue,
+      updatedAtValue,
       updatedAtValue
     );
 
@@ -396,6 +404,51 @@ export const sessionsDb = {
        SET isArchived = ?
        WHERE session_id = ?`
     ).run(isArchived ? 1 : 0, sessionId);
+  },
+
+  /**
+   * Archives every active session last updated before `cutoffIso`.
+   *
+   * Only the `isArchived` flag changes: transcripts stay on disk and
+   * `updated_at` is left alone, so new activity still restores the row through
+   * `createSession`. A session is skipped when it is in `keepIds` (pinned) or
+   * when one of its derived sessions is still active and recent, so a busy
+   * fork is never cut off from its parent.
+   *
+   * Returns the archived rows so the caller can log and broadcast them.
+   */
+  archiveSessionsInactiveSince(
+    cutoffIso: string,
+    keepIds: ReadonlySet<string> = new Set(),
+  ): { session_id: string; provider: string }[] {
+    const db = getConnection();
+    const candidates = db
+      .prepare(
+        `SELECT s.session_id, s.provider
+         FROM sessions s
+         WHERE s.isArchived = 0
+           AND s.updated_at IS NOT NULL
+           AND s.updated_at < ?
+           AND NOT EXISTS (
+             SELECT 1 FROM sessions child
+             WHERE child.parent_session_id = s.session_id
+               AND child.isArchived = 0
+               AND (child.updated_at IS NULL OR child.updated_at >= ?)
+           )`
+      )
+      .all(cutoffIso, cutoffIso) as { session_id: string; provider: string }[];
+
+    const toArchive = candidates.filter((row) => !keepIds.has(row.session_id));
+    if (toArchive.length === 0) {
+      return [];
+    }
+
+    const update = db.prepare('UPDATE sessions SET isArchived = 1 WHERE session_id = ? AND isArchived = 0');
+    db.transaction((rows: { session_id: string }[]) => {
+      for (const row of rows) update.run(row.session_id);
+    })(toArchive);
+
+    return toArchive;
   },
 
   deleteSessionById(sessionId: string): boolean {

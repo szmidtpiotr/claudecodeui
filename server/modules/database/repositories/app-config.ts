@@ -37,6 +37,20 @@ export const appConfigDb = {
     ).run(key, value);
   },
 
+  /** Returns the values of every key starting with `prefix` (e.g. per-user keys). */
+  listValuesByPrefix(prefix: string): string[] {
+    try {
+      const db = getConnection();
+      const escaped = prefix.replace(/[\\%_]/g, (char) => `\\${char}`);
+      const rows = db
+        .prepare("SELECT value FROM app_config WHERE key LIKE ? ESCAPE '\\'")
+        .all(`${escaped}%`) as { value: string }[];
+      return rows.map((row) => row.value);
+    } catch {
+      return [];
+    }
+  },
+
   /**
    * Returns the JWT signing secret, generating and persisting one
    * if it does not already exist. This ensures the secret survives

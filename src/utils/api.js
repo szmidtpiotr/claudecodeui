@@ -64,6 +64,13 @@ export const api = {
       method: 'PUT',
       body: JSON.stringify({ sessionIds }),
     }),
+  // Sidebar folding of quiet sessions and the server's auto-archive window.
+  getSessionTidy: () => authenticatedFetch('/api/settings/session-tidy'),
+  setSessionTidy: (settings) =>
+    authenticatedFetch('/api/settings/session-tidy', {
+      method: 'PUT',
+      body: JSON.stringify(settings),
+    }),
   // Last used view (chat / terminal) per session, synced across devices.
   getSessionViews: () => authenticatedFetch('/api/settings/session-views'),
   setSessionView: (sessionId, view) =>

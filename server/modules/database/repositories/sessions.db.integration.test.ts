@@ -104,3 +104,41 @@ test('self-references are dropped and cycles do not loop', async () => {
     assert.deepEqual(sessionsDb.getSessionAncestorIds('a', 1), ['b']);
   });
 });
+
+test('a re-sync with the same transcript time keeps an archived session archived', async () => {
+  await withIsolatedDatabase(() => {
+    const at = '2026-01-01T10:00:00.000Z';
+    sessionsDb.createSession('s', 'claude', '/workspace/demo-project', 'S', at, at);
+    sessionsDb.updateSessionIsArchived('s', true);
+
+    sessionsDb.createSession('s', 'claude', '/workspace/demo-project', 'S', at, at);
+    assert.equal(sessionsDb.getSessionById('s')?.isArchived, 1);
+
+    sessionsDb.createSession('s', 'claude', '/workspace/demo-project', 'S', at, '2026-01-02T10:00:00.000Z');
+    assert.equal(sessionsDb.getSessionById('s')?.isArchived, 0);
+  });
+});
+
+test('archiveSessionsInactiveSince skips recent, pinned and parents of busy forks', async () => {
+  await withIsolatedDatabase(() => {
+    const old = '2026-01-01T00:00:00.000Z';
+    const fresh = '2026-03-01T00:00:00.000Z';
+    const cutoff = '2026-02-01T00:00:00.000Z';
+    sessionsDb.createSession('old', 'claude', '/p', 'old', old, old);
+    sessionsDb.createSession('recent', 'claude', '/p', 'recent', fresh, fresh);
+    sessionsDb.createSession('pinned', 'claude', '/p', 'pinned', old, old);
+    sessionsDb.createSession('parent', 'claude', '/p', 'parent', old, old);
+    sessionsDb.createSession('fork', 'claude', '/p', 'fork', fresh, fresh, null, undefined, 'parent');
+    sessionsDb.createSession('parent2', 'claude', '/p', 'parent2', old, old);
+    sessionsDb.createSession('fork2', 'claude', '/p', 'fork2', old, old, null, undefined, 'parent2');
+
+    const archived = sessionsDb.archiveSessionsInactiveSince(cutoff, new Set(['pinned']));
+    assert.deepEqual(archived.map((row) => row.session_id).sort(), ['fork2', 'old', 'parent2']);
+    assert.equal(sessionsDb.getSessionById('old')?.isArchived, 1);
+    assert.equal(sessionsDb.getSessionById('old')?.updated_at, old);
+    assert.equal(sessionsDb.getSessionById('parent')?.isArchived, 0);
+    assert.equal(sessionsDb.getSessionById('pinned')?.isArchived, 0);
+
+    assert.deepEqual(sessionsDb.archiveSessionsInactiveSince(cutoff, new Set(['pinned'])), []);
+  });
+});

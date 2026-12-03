@@ -6,6 +6,7 @@ import SettingsCard from '../SettingsCard';
 import SettingsRow from '../SettingsRow';
 import SettingsSection from '../SettingsSection';
 import SettingsToggle from '../SettingsToggle';
+import SessionTidySettingsSection from './SessionTidySettingsSection';
 import { HANDLE_POSITION_STORAGE_KEY } from '../../../quick-settings-panel/constants';
 import { NOTEBOOK_HANDLE_POSITION_KEY } from '../../../notebook-panel/hooks/useNotebookHandleDrag';
 
@@ -68,6 +69,8 @@ export default function AppearanceSettingsTab({
           </SettingsRow>
         </SettingsCard>
       </SettingsSection>
+
+      <SessionTidySettingsSection />
 
       <SettingsSection title="Panel Handles">
         <SettingsCard>
