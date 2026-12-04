@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 
 import ChatInterface from '../../chat/view/ChatInterface';
 import FileTree from '../../file-tree/view/FileTree';
@@ -13,6 +13,8 @@ import { useTasksSettings } from '../../../contexts/TasksSettingsContext';
 import { useUiPreferences } from '../../../hooks/useUiPreferences';
 import { useEditorSidebar } from '../../code-editor/hooks/useEditorSidebar';
 import EditorSidebar from '../../code-editor/view/EditorSidebar';
+import FolderBrowserHost from '../../file-actions/FolderBrowser';
+import { openFolderBrowser } from '../../file-actions/folderBrowserStore';
 import type { Project } from '../../../types/app';
 import { TaskMasterPanel } from '../../task-master';
 
@@ -99,7 +101,15 @@ function MainContent({
   // real project files before opening them in the in-app editor.
   const resolvedFileOpen = useFileOpenResolver(selectedProject, handleFileOpen);
 
+  // Folder to expand and highlight in the Files tab (set from chat path links).
+  const [revealRequest, setRevealRequest] = useState<{ path: string; id: number } | null>(null);
+
   usePaletteOpsRegister({
+    revealInFiles: (dirPath: string) => {
+      setRevealRequest({ path: dirPath, id: Date.now() });
+      setActiveTab('files');
+    },
+    getProjectRoot: () => selectedProject?.path ?? null,
     openFile: (filePath: string) => {
       setActiveTab('files');
       handleFileOpen(filePath);
@@ -120,6 +130,7 @@ function MainContent({
 
   return (
     <div className="flex h-full flex-col">
+      <FolderBrowserHost />
       <MainContentHeader
         activeTab={activeTab}
         setActiveTab={setActiveTab}
@@ -169,7 +180,18 @@ function MainContent({
 
           {activeTab === 'files' && (
             <div className="h-full overflow-hidden">
-              <FileTree selectedProject={selectedProject} onFileOpen={handleFileOpen} />
+              <FileTree
+                selectedProject={selectedProject}
+                onFileOpen={handleFileOpen}
+                revealRequest={revealRequest}
+                onRevealHandled={(found) => {
+                  // Too deep for the tree (depth/size limits): use the folder window.
+                  if (!found && revealRequest) {
+                    openFolderBrowser(revealRequest.path);
+                  }
+                  setRevealRequest(null);
+                }}
+              />
             </div>
           )}
 

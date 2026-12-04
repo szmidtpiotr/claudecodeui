@@ -589,6 +589,106 @@ app.get('/api/files/raw', authenticateToken, async (req, res) => {
     }
 });
 
+// Resolves a path named in a chat message (absolute or `~/...`) for the
+// clickable-path menu. Anything outside WORKSPACES_ROOT is reported as not
+// allowed rather than as an error, so the menu can still offer "copy path".
+const resolveChatPathRef = async (rawPath) => {
+    if (typeof rawPath !== 'string' || !rawPath) {
+        return { allowed: false, reason: 'Path required' };
+    }
+    const expanded = expandWorkspacePath(rawPath);
+    if (!path.isAbsolute(expanded)) {
+        return { allowed: false, reason: 'Absolute path required' };
+    }
+    const resolved = path.resolve(expanded);
+    const validation = await validateWorkspacePath(resolved);
+    if (!validation.valid) {
+        return { allowed: false, path: resolved, reason: 'Outside the workspace root' };
+    }
+    return { allowed: true, path: resolved };
+};
+
+app.get('/api/files/stat', authenticateToken, async (req, res) => {
+    try {
+        const ref = await resolveChatPathRef(req.query.path);
+        if (!ref.allowed) {
+            return res.json({ ...ref, exists: false, workspaceRoot: WORKSPACES_ROOT });
+        }
+        try {
+            const stats = await fsPromises.stat(ref.path);
+            return res.json({
+                allowed: true,
+                exists: true,
+                path: ref.path,
+                type: stats.isDirectory() ? 'directory' : 'file',
+                size: stats.size,
+                modified: stats.mtime.toISOString(),
+                workspaceRoot: WORKSPACES_ROOT,
+            });
+        } catch {
+            return res.json({ allowed: true, exists: false, path: ref.path, workspaceRoot: WORKSPACES_ROOT });
+        }
+    } catch (error) {
+        console.error('Error in /api/files/stat:', error);
+        res.status(500).json({ error: 'Internal server error' });
+    }
+});
+
+// Lists one directory (files and folders, one level) for the chat's
+// "open containing folder" window. Same WORKSPACES_ROOT limit as /api/files/raw.
+const MAXIMUM_LISTED_ENTRIES = 2000;
+app.get('/api/files/list', authenticateToken, async (req, res) => {
+    try {
+        const ref = await resolveChatPathRef(req.query.path);
+        if (!ref.allowed) {
+            return res.status(403).json({ error: ref.reason });
+        }
+        let dirents;
+        try {
+            const stats = await fsPromises.stat(ref.path);
+            if (!stats.isDirectory()) {
+                return res.status(400).json({ error: 'Path is not a directory' });
+            }
+            dirents = await fsPromises.readdir(ref.path, { withFileTypes: true });
+        } catch {
+            return res.status(404).json({ error: 'Directory not accessible' });
+        }
+
+        const truncated = dirents.length > MAXIMUM_LISTED_ENTRIES;
+        const entries = await Promise.all(dirents.slice(0, MAXIMUM_LISTED_ENTRIES).map(async (entry) => {
+            const entryPath = path.join(ref.path, entry.name);
+            let isDirectory = entry.isDirectory();
+            let size = 0;
+            let modified = null;
+            try {
+                // stat (not lstat) so a symlink to a folder lists as a folder.
+                const stats = await fsPromises.stat(entryPath);
+                isDirectory = stats.isDirectory();
+                size = stats.size;
+                modified = stats.mtime.toISOString();
+            } catch {
+                // Broken symlink or no permission: list it with no metadata.
+            }
+            return { name: entry.name, path: entryPath, type: isDirectory ? 'directory' : 'file', size, modified };
+        }));
+
+        entries.sort((a, b) => {
+            if (a.type !== b.type) return a.type === 'directory' ? -1 : 1;
+            const aHidden = a.name.startsWith('.');
+            const bHidden = b.name.startsWith('.');
+            if (aHidden !== bHidden) return aHidden ? 1 : -1;
+            return a.name.localeCompare(b.name);
+        });
+
+        const root = path.resolve(WORKSPACES_ROOT);
+        const parent = ref.path === root ? null : path.dirname(ref.path);
+        res.json({ path: ref.path, parent, workspaceRoot: root, entries, truncated });
+    } catch (error) {
+        console.error('Error in /api/files/list:', error);
+        res.status(500).json({ error: 'Internal server error' });
+    }
+});
+
 // Serve raw file bytes for previews and downloads.
 app.get('/api/projects/:projectId/files/content', authenticateToken, async (req, res) => {
     try {

@@ -139,6 +139,7 @@ export default function FileTreeNode({
     <div
       className={rowClassName}
       style={{ paddingLeft: `${level * 16 + 4}px` }}
+      data-tree-path={item.path}
       onClick={() => onItemClick(item)}
     >
       {viewMode === 'detailed' ? (

@@ -38,6 +38,21 @@ type ActionMenuProps = {
   portal?: boolean;
   header?: React.ReactNode;
   onOpenChange?: (open: boolean) => void;
+  // Replaces the default Button trigger (e.g. a link inside text). The caller
+  // must spread `triggerProps` onto a focusable element.
+  renderTrigger?: (triggerProps: ActionMenuTriggerProps) => React.ReactNode;
+  // Portal menus line up with the trigger's right edge by default ('end');
+  // 'start' lines the menu up with its left edge.
+  portalAnchor?: 'start' | 'end';
+};
+
+export type ActionMenuTriggerProps = {
+  ref: React.Ref<HTMLButtonElement>;
+  onClick: (event: React.MouseEvent<HTMLElement>) => void;
+  'aria-haspopup': 'menu';
+  'aria-expanded': boolean;
+  'aria-controls'?: string;
+  'aria-label'?: string;
 };
 
 export default function ActionMenu({
@@ -56,6 +71,8 @@ export default function ActionMenu({
   portal = false,
   header,
   onOpenChange,
+  renderTrigger,
+  portalAnchor = 'end',
 }: ActionMenuProps) {
   const [isOpen, setIsOpen] = React.useState(false);
   const [portalPosition, setPortalPosition] = React.useState<{ top: number; left: number } | null>(null);
@@ -167,7 +184,7 @@ export default function ActionMenu({
         top: rect.bottom + 6 + estimatedHeight <= window.innerHeight - 8
           ? rect.bottom + 6
           : Math.max(8, rect.top - estimatedHeight - 6),
-        left: Math.max(8, Math.min(rect.right - menuWidth, window.innerWidth - menuWidth - 8)),
+        left: Math.max(8, Math.min(portalAnchor === 'start' ? rect.left : rect.right - menuWidth, window.innerWidth - menuWidth - 8)),
       });
     }
     setMenuOpen(true);
@@ -230,7 +247,18 @@ export default function ActionMenu({
   );
 
   return (
-    <div ref={rootRef} className={cn('relative inline-flex', className)}>
+    <div ref={rootRef} className={cn(renderTrigger ? 'relative inline' : 'relative inline-flex', className)}>
+      {renderTrigger ? renderTrigger({
+        ref: triggerRef,
+        onClick: (event) => {
+          focusMenuOnOpenRef.current = event.detail === 0;
+          toggleMenu();
+        },
+        'aria-haspopup': 'menu',
+        'aria-expanded': isOpen,
+        'aria-controls': isOpen ? menuId : undefined,
+        'aria-label': ariaLabel,
+      }) : (
       <Button
         ref={triggerRef}
         type="button"
@@ -255,6 +283,7 @@ export default function ActionMenu({
           </>
         )}
       </Button>
+      )}
 
       {portal && typeof document !== 'undefined' ? createPortal(menu, document.body) : menu}
     </div>

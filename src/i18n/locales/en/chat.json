@@ -4,6 +4,25 @@
     "copied": "Copied",
     "copyCode": "Copy code"
   },
+  "pathMenu": {
+    "hint": "Click for file actions",
+    "ariaLabel": "File actions for {{path}}",
+    "openFile": "Open file",
+    "openFolder": "Open folder",
+    "openContainingFolder": "Open containing folder",
+    "copyPath": "Copy path",
+    "copied": "Path copied",
+    "download": "Download",
+    "otherMachine": "On another machine ({{host}}) — only copying works",
+    "outsideRoot": "Outside {{root}} — the server does not share it",
+    "notFound": "File not found",
+    "folderTitle": "Folder",
+    "up": "Up one folder",
+    "close": "Close",
+    "loading": "Loading…",
+    "emptyFolder": "This folder is empty",
+    "truncated": "Only the first 2000 entries are shown"
+  },
   "copyMessage": {
     "copy": "Copy message",
     "copied": "Message copied",

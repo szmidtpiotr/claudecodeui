@@ -10,6 +10,8 @@ import { normalizeInlineCodeFences } from '../../utils/chatFormatting';
 import { transformImagePathsToMarkdown } from '../../utils/imageUrls';
 import { copyTextToClipboard } from '../../../../utils/clipboard';
 import { usePaletteOps } from '../../../../contexts/PaletteOpsContext';
+import PathLink from '../../../file-actions/PathLink';
+import { parsePathRef } from '../../../file-actions/pathRefs';
 
 type MarkdownProps = {
   children: React.ReactNode;
@@ -33,12 +35,19 @@ const CodeBlock = ({ node, inline, className, children, ...props }: CodeBlockPro
   const shouldInline = inlineDetected || !looksMultiline;
 
   if (shouldInline) {
+    const inlineClassName = `whitespace-pre-wrap break-words rounded-md border border-gray-200 bg-gray-100 px-1.5 py-0.5 font-mono text-[0.9em] text-gray-900 dark:border-gray-700 dark:bg-gray-800/60 dark:text-gray-100 ${className || ''
+      }`;
+    // Inline code that is a whole file path gets a menu (open, folder, copy, download).
+    const pathRef = parsePathRef(raw);
+    if (pathRef) {
+      return (
+        <PathLink pathRef={pathRef} className={inlineClassName}>
+          {children}
+        </PathLink>
+      );
+    }
     return (
-      <code
-        className={`whitespace-pre-wrap break-words rounded-md border border-gray-200 bg-gray-100 px-1.5 py-0.5 font-mono text-[0.9em] text-gray-900 dark:border-gray-700 dark:bg-gray-800/60 dark:text-gray-100 ${className || ''
-          }`}
-        {...props}
-      >
+      <code className={inlineClassName} {...props}>
         {children}
       </code>
     );

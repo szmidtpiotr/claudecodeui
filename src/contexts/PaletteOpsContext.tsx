@@ -8,6 +8,10 @@ export type PaletteOps = {
   openFileInEditor: (path: string) => void;
   openSettings: (tab?: string) => void;
   refreshProjects: () => Promise<void> | void;
+  // Switches to the Files tab and expands/highlights a folder of the project.
+  revealInFiles: (path: string) => void;
+  // Absolute path of the selected project, or null when none is selected.
+  getProjectRoot: () => string | null;
 };
 
 type Registry = MutableRefObject<Partial<PaletteOps>>;
@@ -19,6 +23,8 @@ const defaultOps: PaletteOps = {
   openFileInEditor: () => undefined,
   openSettings: () => undefined,
   refreshProjects: () => undefined,
+  revealInFiles: () => undefined,
+  getProjectRoot: () => null,
 };
 
 export function PaletteOpsProvider({ children }: { children: ReactNode }) {
@@ -35,6 +41,8 @@ export function usePaletteOps(): PaletteOps {
         (ref?.current.openFileInEditor ?? defaultOps.openFileInEditor)(path),
       openSettings: (tab) => (ref?.current.openSettings ?? defaultOps.openSettings)(tab),
       refreshProjects: () => (ref?.current.refreshProjects ?? defaultOps.refreshProjects)(),
+      revealInFiles: (path) => (ref?.current.revealInFiles ?? defaultOps.revealInFiles)(path),
+      getProjectRoot: () => (ref?.current.getProjectRoot ?? defaultOps.getProjectRoot)(),
     }),
     [ref],
   );
@@ -42,7 +50,7 @@ export function usePaletteOps(): PaletteOps {
 
 export function usePaletteOpsRegister(partial: Partial<PaletteOps>) {
   const ref = useContext(PaletteOpsContext);
-  const { openFile, openFileInEditor, openSettings, refreshProjects } = partial;
+  const { openFile, openFileInEditor, openSettings, refreshProjects, revealInFiles, getProjectRoot } = partial;
 
   useEffect(() => {
     if (!ref) return undefined;
@@ -51,11 +59,15 @@ export function usePaletteOpsRegister(partial: Partial<PaletteOps>) {
     if (openFileInEditor) ref.current.openFileInEditor = openFileInEditor;
     if (openSettings) ref.current.openSettings = openSettings;
     if (refreshProjects) ref.current.refreshProjects = refreshProjects;
+    if (revealInFiles) ref.current.revealInFiles = revealInFiles;
+    if (getProjectRoot) ref.current.getProjectRoot = getProjectRoot;
     return () => {
       if (openFile && ref.current.openFile === openFile) ref.current.openFile = prev.openFile;
       if (openFileInEditor && ref.current.openFileInEditor === openFileInEditor) ref.current.openFileInEditor = prev.openFileInEditor;
       if (openSettings && ref.current.openSettings === openSettings) ref.current.openSettings = prev.openSettings;
       if (refreshProjects && ref.current.refreshProjects === refreshProjects) ref.current.refreshProjects = prev.refreshProjects;
+      if (revealInFiles && ref.current.revealInFiles === revealInFiles) ref.current.revealInFiles = prev.revealInFiles;
+      if (getProjectRoot && ref.current.getProjectRoot === getProjectRoot) ref.current.getProjectRoot = prev.getProjectRoot;
     };
-  }, [ref, openFile, openFileInEditor, openSettings, refreshProjects]);
+  }, [ref, openFile, openFileInEditor, openSettings, refreshProjects, revealInFiles, getProjectRoot]);
 }

@@ -23,9 +23,26 @@ import ImageViewer from './ImageViewer';
 type FileTreeProps = {
   selectedProject: Project | null;
   onFileOpen?: (filePath: string) => void;
+  // A folder to expand, scroll to and highlight (from a chat path link).
+  revealRequest?: { path: string; id: number } | null;
+  // Called once per request; `found` is false when the folder is not in the tree.
+  onRevealHandled?: (found: boolean) => void;
 };
 
-export default function FileTree({ selectedProject, onFileOpen }: FileTreeProps) {
+// Directory nodes from the top of the tree down to `targetPath`, or null.
+const findDirectoryChain = (nodes: FileTreeNode[], targetPath: string): FileTreeNode[] | null => {
+  for (const node of nodes) {
+    if (node.type !== 'directory') continue;
+    if (node.path === targetPath) return [node];
+    if (targetPath.startsWith(`${node.path}/`) && node.children) {
+      const rest = findDirectoryChain(node.children, targetPath);
+      if (rest) return [node, ...rest];
+    }
+  }
+  return null;
+};
+
+export default function FileTree({ selectedProject, onFileOpen, revealRequest, onRevealHandled }: FileTreeProps) {
   const { t } = useTranslation();
   const [selectedImage, setSelectedImage] = useState<FileTreeImageSelection | null>(null);
   const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
@@ -52,6 +69,38 @@ export default function FileTree({ selectedProject, onFileOpen }: FileTreeProps)
     files,
     expandDirectories,
   });
+
+  // Reveal a folder asked for by a chat path link, once the tree has loaded.
+  useEffect(() => {
+    if (!revealRequest || loading || (files.length === 0 && !error)) {
+      return;
+    }
+    const target = revealRequest.path.replace(/\/+$/, '');
+    const projectRoot = selectedProject?.path?.replace(/\/+$/, '');
+    if (target === projectRoot) {
+      onRevealHandled?.(true);
+      return;
+    }
+    const chain = findDirectoryChain(files, target);
+    if (!chain) {
+      onRevealHandled?.(false);
+      return;
+    }
+    setSearchQuery('');
+    expandDirectories(chain.map((node) => node.path));
+    onRevealHandled?.(true);
+    // Wait for the expanded rows to render, then scroll to and flash the folder.
+    // No cleanup: clearing the request (onRevealHandled) re-runs this effect,
+    // and that must not cancel the scroll.
+    window.setTimeout(() => {
+      const row = document.querySelector<HTMLElement>(`[data-tree-path="${CSS.escape(target)}"]`);
+      if (!row) return;
+      row.scrollIntoView({ block: 'center' });
+      row.classList.add('bg-primary/15', 'ring-1', 'ring-primary/40');
+      window.setTimeout(() => row.classList.remove('bg-primary/15', 'ring-1', 'ring-primary/40'), 2500);
+    }, 50);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [revealRequest?.id, loading, files, error]);
 
   // File operations
   const operations = useFileTreeOperations({
