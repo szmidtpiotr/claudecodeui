@@ -131,6 +131,9 @@ const shellWokenAt = new Map<string, number>();
 /** How often a queue whose terminal may have closed is checked. */
 const SHELL_QUEUE_CHECK_MS = 10 * 1000;
 let shellQueueTimer: NodeJS.Timeout | null = null;
+/** A report waiting this long for its terminal is logged (once per queue). */
+const SHELL_QUEUE_STALL_WARN_MS = 5 * 60 * 1000;
+const shellQueueStallWarned = new Set<string>();
 
 export function configureDerivedSessionsRuntime(next: DerivedSessionsRuntime | null): void {
   runtime = next;
@@ -149,6 +152,7 @@ export function resetDerivedSessionsStateForTests(): void {
   relayTurnTimes.clear();
   sessionUsers.clear();
   shellQueues.clear();
+  shellQueueStallWarned.clear();
   shellWokenAt.clear();
   shellPresence = null;
   if (shellQueueTimer) {
@@ -816,6 +820,7 @@ export function takeShellReports(sessionId: string, options: { turnStart?: boole
     return [];
   }
   shellQueues.delete(sessionId);
+  shellQueueStallWarned.delete(sessionId);
   shellWokenAt.delete(sessionId);
   notifyPending(sessionId);
   return queue;
@@ -833,6 +838,7 @@ export function releaseShellReports(sessionId: string): void {
     return;
   }
   shellQueues.delete(sessionId);
+  shellQueueStallWarned.delete(sessionId);
   shellWokenAt.delete(sessionId);
   notifyPending(sessionId);
   for (const report of queue) {
@@ -855,6 +861,18 @@ function ensureShellQueueWatch(): void {
   shellQueueTimer.unref?.();
 }
 
+function warnIfShellQueueStalled(sessionId: string): void {
+  const oldest = shellQueues.get(sessionId)?.[0];
+  if (!oldest || shellQueueStallWarned.has(sessionId)) {
+    return;
+  }
+  const waited = (runtime?.now?.() ?? Date.now()) - oldest.queuedAt;
+  if (waited >= SHELL_QUEUE_STALL_WARN_MS) {
+    shellQueueStallWarned.add(sessionId);
+    console.warn(`[derived-sessions] ${shellQueues.get(sessionId)?.length} report(s) for ${sessionId} wait ${Math.round(waited / 60000)} min for its terminal (busy, holding a draft or not woken); they go in with the next message`);
+  }
+}
+
 /** Runs one round of the closed-terminal check now; tests only. */
 export function checkShellQueuesForTests(): void {
   checkShellQueues();
@@ -867,6 +885,7 @@ function checkShellQueues(): void {
       releaseShellReports(sessionId);
     } else {
       wakeShellParent(sessionId);
+      warnIfShellQueueStalled(sessionId);
     }
   }
 }

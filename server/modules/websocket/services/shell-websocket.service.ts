@@ -26,6 +26,9 @@ import {
   cancelTmuxCopyMode,
   leaveCopyModeBeforeTyping,
   closeTerminalIfOutdated,
+  isTerminalOutdated,
+  isTerminalOutdatedForChat,
+  lastChatTurnAt,
   isTmuxEnabled,
   resizeTmuxWindow,
   resolveNewSessionId,
@@ -56,6 +59,8 @@ type PtySessionEntry = {
   sessionId: string | null;
   /** Conversation of a Claude CLI started here with the derived-sessions tools. */
   derivedToolsSessionId: string | null;
+  /** When the PTY started (a terminal older than the chat's last turn is outdated). */
+  startedAt: number;
 };
 
 const ptySessionsMap = new Map<string, PtySessionEntry>();
@@ -170,11 +175,16 @@ function sendPendingReports(ws: WebSocket, sessionId: string, count: number): vo
  * True while a Claude CLI that has the derived-sessions hooks runs in a
  * terminal on this conversation. A terminal without them (started before
  * this feature, or a fallback `claude`) does not count: reports for it are
- * delivered the chat's way, as before.
+ * delivered the chat's way, as before. Neither does a terminal that started
+ * before the chat's last turn on the conversation: the user went on in the
+ * chat, and a report queued for that terminal would wait until the user's
+ * next message (a detached terminal with a draft is never woken).
  */
 export function isConversationOpenInShell(sessionId: string): boolean {
+  const chatTurnAt = lastChatTurnAt(sessionId);
   for (const entry of ptySessionsMap.values()) {
-    if (entry.derivedToolsSessionId === sessionId) {
+    // A plain PTY outlives its tab for PTY_SESSION_TIMEOUT.
+    if (entry.derivedToolsSessionId === sessionId && !isTerminalOutdated(entry.startedAt, chatTurnAt)) {
       return true;
     }
   }
@@ -191,7 +201,7 @@ function derivedToolsTerminalsOf(sessionId: string): string[] {
   if (projectPath) {
     names.add(tmuxSessionName(`${projectPath}_${sessionId}`));
   }
-  return [...names].filter((name) => hasDerivedToolsTerminal(name));
+  return [...names].filter((name) => hasDerivedToolsTerminal(name) && !isTerminalOutdatedForChat(name, sessionId));
 }
 
 /** When someone last typed into a tmux terminal from a browser. */
@@ -644,6 +654,7 @@ export function handleShellConnection(
           sessionId,
           // tmux clients come and go; the tmux session itself is checked instead.
           derivedToolsSessionId: claudeFlags && !tmuxName ? claudeConversationId : null,
+          startedAt: Date.now(),
         });
 
         shellProcess.onData((chunk) => {

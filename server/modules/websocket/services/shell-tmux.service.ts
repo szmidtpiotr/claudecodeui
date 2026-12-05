@@ -380,12 +380,18 @@ export function isTerminalOutdated(createdAtMs: number, chatTurnAtMs: number | u
   return chatTurnAtMs !== undefined && createdAtMs < chatTurnAtMs;
 }
 
+/** When the chat last ran a turn on the conversation (undefined: not since this server started). */
+export function lastChatTurnAt(sessionId: string): number | undefined {
+  return changedByChatAt.get(sessionId);
+}
+
 /**
- * Closes the terminal of a conversation if the chat has run a turn on it since
- * the terminal started, so the caller starts a fresh one that resumes the
- * conversation with the full history. Returns whether a terminal was closed.
+ * True when the tmux terminal `name` exists and started before the chat's
+ * last turn on `sessionId`: its CLI holds an older copy of the conversation.
+ * Such a terminal is not where the conversation goes on (a detached terminal
+ * left open in the Shell tab hours earlier, for one).
  */
-export function closeTerminalIfOutdated(name: string, sessionId: string): boolean {
+export function isTerminalOutdatedForChat(name: string, sessionId: string): boolean {
   const chatTurnAt = changedByChatAt.get(sessionId);
   if (chatTurnAt === undefined) {
     return false;
@@ -398,6 +404,10 @@ export function closeTerminalIfOutdated(name: string, sessionId: string): boolea
       ['-L', TMUX_SOCKET, 'display-message', '-p', '-t', `=${name}:`, '#{session_created}'],
       { stdio: ['ignore', 'pipe', 'ignore'] }
     ).toString().trim();
+    // A missing terminal prints nothing and still exits 0.
+    if (!created) {
+      return false;
+    }
     // tmux reports whole seconds; count the terminal as created at the end of
     // that second so a turn in the same second does not close a new terminal.
     createdAtMs = Number(created) * 1000 + 999;
@@ -405,7 +415,16 @@ export function closeTerminalIfOutdated(name: string, sessionId: string): boolea
     return false; // no such terminal
   }
 
-  if (!Number.isFinite(createdAtMs) || !isTerminalOutdated(createdAtMs, chatTurnAt)) {
+  return Number.isFinite(createdAtMs) && isTerminalOutdated(createdAtMs, chatTurnAt);
+}
+
+/**
+ * Closes the terminal of a conversation if the chat has run a turn on it since
+ * the terminal started, so the caller starts a fresh one that resumes the
+ * conversation with the full history. Returns whether a terminal was closed.
+ */
+export function closeTerminalIfOutdated(name: string, sessionId: string): boolean {
+  if (!isTerminalOutdatedForChat(name, sessionId)) {
     return false;
   }
 
