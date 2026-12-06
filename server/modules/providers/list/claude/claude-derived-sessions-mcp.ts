@@ -27,6 +27,7 @@ import {
   getRememberedRunOptions,
   isDerivedTurnRunning,
   listDerivedSessions,
+  requestArchiveAfterTurn,
   sendToDerivedSession,
   sendToParentSession,
   type ReportDelivery,
@@ -41,6 +42,7 @@ export const DERIVED_SESSIONS_ALLOWED_TOOLS = [
   `mcp__${DERIVED_SESSIONS_SERVER_NAME}__list_derived_sessions`,
   `mcp__${DERIVED_SESSIONS_SERVER_NAME}__send_to_derived_session`,
   `mcp__${DERIVED_SESSIONS_SERVER_NAME}__archive_sessions`,
+  `mcp__${DERIVED_SESSIONS_SERVER_NAME}__archive_this_session`,
 ];
 /** Only for runs in a session that has a parent. */
 export const SEND_TO_PARENT_TOOL = `mcp__${DERIVED_SESSIONS_SERVER_NAME}__send_to_parent_session`;
@@ -69,6 +71,8 @@ export type DerivedSessionsContext = {
    */
   getParentOptions?: () => Record<string, unknown> | null;
   userId: string | number | null;
+  /** True for terminal (Shell) runs, where no turn-end hook exists to carry out archive_this_session. */
+  isTerminal?: boolean;
   /**
    * The session's parent, looked up when the run starts. send_to_parent_session
    * is registered only when it is set. Undefined = look it up now.
@@ -296,8 +300,33 @@ export function createDerivedSessionHandlers(context: DerivedSessionsContext) {
     }, archived.length === 0 && refused.length > 0);
   }
 
+  /**
+   * Archives the agent's OWN session, but only after the current turn ends
+   * (a running turn cannot be archived). A stopped or failed turn drops it.
+   */
+  async function archiveThisSession(): Promise<ToolResult> {
+    const currentSessionId = context.getCurrentSessionId();
+    if (!currentSessionId) {
+      return text('The current session has no id yet.', true);
+    }
+    if (context.isTerminal) {
+      return text('Archiving the current session is not available in a terminal (Shell tab). Ask the user to use "Archive session" in the sidebar.', true);
+    }
+    const row = sessionsDb.getSessionById(currentSessionId);
+    if (row?.isArchived) {
+      return text('This session is already archived.', true);
+    }
+    requestArchiveAfterTurn(currentSessionId);
+    return text({
+      sessionId: currentSessionId,
+      note: 'This session will be archived automatically when your current reply ends. '
+        + 'Finish everything else first, then end your reply with a short farewell; do not try to archive it yourself again.',
+    });
+  }
+
   return {
     archiveSessions,
+    archiveThisSession,
     createDerivedSession,
     getDerivedSessionStatus,
     listDerivedSessions: listDerived,
@@ -388,6 +417,15 @@ export function buildDerivedSessionsTools(
           sessionIds: z.array(z.string().min(1).max(120)).min(1).max(50).describe('Ids of the sessions to archive.'),
         },
         async (args) => handlers.archiveSessions(args),
+      ),
+      tool(
+        'archive_this_session',
+        'Archive THIS session (the one you are running in) in the user\'s session panel, like the "Archive session" menu item. '
+          + 'It takes effect automatically when your current reply ends, so call it as the LAST step, after all other work '
+          + '(for example after saving the session state to the knowledge base). Use it only when the user asks to archive or '
+          + 'close this session, e.g. "zapisz sesję i zarchiwizuj się". It can be restored from the archive list.',
+        {},
+        async () => handlers.archiveThisSession(),
       ),
     ...parentTools,
   ];

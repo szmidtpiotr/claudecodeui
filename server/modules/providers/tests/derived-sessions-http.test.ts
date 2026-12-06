@@ -182,7 +182,7 @@ test('the terminal gets the same tools as the chat; send_to_parent_session only 
 
     const rootClient = await connect(base, authFor('root'));
     const rootTools = (await rootClient.listTools()).tools.map((t) => t.name).sort();
-    assert.deepEqual(rootTools, ['archive_sessions', 'create_derived_session', 'get_derived_session_status', 'list_derived_sessions', 'send_to_derived_session']);
+    assert.deepEqual(rootTools, ['archive_sessions', 'archive_this_session', 'create_derived_session', 'get_derived_session_status', 'list_derived_sessions', 'send_to_derived_session']);
     await rootClient.close();
 
     const childClient = await connect(base, authFor('child'));

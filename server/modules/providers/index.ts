@@ -14,6 +14,7 @@ export {
 
 export {
   configureDerivedSessionsRuntime,
+  finishTurnArchive,
   getParentSessionId,
   isDerivedHeadlessTurnRunning,
   configureShellPresence,

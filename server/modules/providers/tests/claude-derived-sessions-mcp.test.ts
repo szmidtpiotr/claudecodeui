@@ -14,6 +14,7 @@ import { ClaudeSessionSynchronizer } from '@/modules/providers/list/claude/claud
 import {
   configureDerivedSessionsRuntime,
   deliverDerivedReport,
+  finishTurnArchive,
   MAX_RELAY_TURNS_PER_WINDOW,
   rememberSessionRunOptions,
   resetDerivedSessionsStateForTests,
@@ -601,5 +602,27 @@ test('archive_sessions archives sessions of this project, refusing the current, 
 
     const nothing = await handlersFor('root').archiveSessions({ sessionIds: ['root'] });
     assert.equal(nothing.isError, true);
+  });
+});
+
+test('archive_this_session archives the own session only when the turn completes', async () => {
+  await withIsolatedDatabase(async () => {
+    sessionsDb.createSession('root', 'claude', PROJECT, 'Root');
+    sessionsDb.createSession('stopped', 'claude', PROJECT, 'Stopped');
+
+    const ok = await handlersFor('root').archiveThisSession();
+    assert.ok(!ok.isError);
+    assert.equal(sessionsDb.getSessionById('root')?.isArchived, 0, 'not archived while the turn runs');
+    assert.equal(finishTurnArchive('root', true), true);
+    assert.equal(sessionsDb.getSessionById('root')?.isArchived, 1);
+    assert.equal(finishTurnArchive('root', true), false, 'the request is used up');
+
+    const again = await handlersFor('root').archiveThisSession();
+    assert.equal(again.isError, true, 'already archived');
+
+    await handlersFor('stopped').archiveThisSession();
+    assert.equal(finishTurnArchive('stopped', false), false);
+    assert.equal(sessionsDb.getSessionById('stopped')?.isArchived, 0, 'a stopped turn does not archive');
+    assert.equal(finishTurnArchive('stopped', true), false, 'the dropped request does not come back');
   });
 });

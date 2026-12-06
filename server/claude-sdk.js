@@ -35,6 +35,7 @@ import { markSessionChangedByChat } from './modules/websocket/index.js';
 import { providerAuthService } from './modules/providers/services/provider-auth.service.js';
 import {
   configureDerivedSessionsRuntime,
+  finishTurnArchive,
   getParentSessionId,
   createDerivedSessionsMcpServer,
   derivedSessionsAllowedTools,
@@ -1411,9 +1412,13 @@ async function queryClaudeSDK(command, options = {}, ws) {
 
     // A user stop already sent its own 'complete' from the abort handler
     if (capturedSessionId && abortedSessionIds.delete(capturedSessionId)) {
+      finishTurnArchive(capturedSessionId, false);
       inputCloseReason = 'stopped by user';
       return { status: 'aborted', sessionId: capturedSessionId, resultText: finalResultText };
     }
+
+    // The agent asked (archive_this_session) to be archived when this turn ends
+    finishTurnArchive(capturedSessionId, true);
 
     // Send completion event
     ws.send(createNormalizedMessage({ kind: 'complete', exitCode: 0, isNewSession: !sessionId && !!command, sessionId: capturedSessionId, provider: 'claude' }));
@@ -1433,6 +1438,7 @@ async function queryClaudeSDK(command, options = {}, ws) {
     // Clean up session on error
     if (capturedSessionId) {
       removeSession(capturedSessionId);
+      finishTurnArchive(capturedSessionId, false);
     }
 
     reportDroppedSteers(capturedSessionId && abortedSessionIds.has(capturedSessionId) ? 'aborted' : 'error');

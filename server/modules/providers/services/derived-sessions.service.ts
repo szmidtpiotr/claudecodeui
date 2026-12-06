@@ -28,7 +28,7 @@ import { readLastAssistantText, type TranscriptMessageLike } from '@/modules/pro
 import { emitSessionMetadataChanged } from '@/modules/providers/services/session-events.js';
 import { sessionsService } from '@/modules/providers/services/sessions.service.js';
 import { WebSocketWriter } from '@/modules/websocket/index.js';
-import type { RealtimeClientConnection } from '@/shared/types.js';
+import type { LLMProvider, RealtimeClientConnection } from '@/shared/types.js';
 import { AppError } from '@/shared/utils.js';
 
 import {
@@ -143,8 +143,34 @@ export function configureShellPresence(next: ShellPresence | null): void {
   shellPresence = next;
 }
 
+/** Sessions whose agent asked to be archived once the running turn ends. */
+const archiveAfterTurn = new Set<string>();
+
+/** The agent asked to archive its own session; it happens when the turn ends normally. */
+export function requestArchiveAfterTurn(sessionId: string): void {
+  archiveAfterTurn.add(sessionId);
+}
+
+/**
+ * Called when a turn ends. Archives the session if the agent asked for it and
+ * the turn completed; a stopped or failed turn only drops the request.
+ */
+export function finishTurnArchive(sessionId: string | null | undefined, completed: boolean): boolean {
+  if (!sessionId || !archiveAfterTurn.delete(sessionId) || !completed) {
+    return false;
+  }
+  const row = sessionsDb.getSessionById(sessionId);
+  if (!row || row.isArchived) {
+    return false;
+  }
+  sessionsDb.updateSessionIsArchived(sessionId, true);
+  emitSessionMetadataChanged({ sessionId, provider: row.provider as LLMProvider });
+  return true;
+}
+
 /** Clears all in-memory state; tests only. */
 export function resetDerivedSessionsStateForTests(): void {
+  archiveAfterTurn.clear();
   runningTurns.clear();
   rememberedRunOptions.clear();
   reportTargets.clear();

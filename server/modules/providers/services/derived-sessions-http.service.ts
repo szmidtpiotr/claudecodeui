@@ -166,6 +166,7 @@ function contextFor(sessionId: string, state: TerminalState): DerivedSessionsCon
     parentOptions: {},
     getParentOptions: () => resolveChatRunOptions(sessionId)?.options ?? null,
     userId: state.userId,
+    isTerminal: true,
   };
 }
 
