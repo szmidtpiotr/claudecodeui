@@ -7,7 +7,7 @@ import { Prism as SyntaxHighlighter } from 'react-syntax-highlighter';
 import { oneDark } from 'react-syntax-highlighter/dist/esm/styles/prism';
 import { useTranslation } from 'react-i18next';
 import { normalizeInlineCodeFences } from '../../utils/chatFormatting';
-import { transformImagePathsToMarkdown } from '../../utils/imageUrls';
+import { buildFileUrl, transformImagePathsToMarkdown } from '../../utils/imageUrls';
 import { copyTextToClipboard } from '../../../../utils/clipboard';
 import { usePaletteOps } from '../../../../contexts/PaletteOpsContext';
 import PathLink from '../../../file-actions/PathLink';
@@ -226,6 +226,16 @@ const childrenToText = (children: React.ReactNode): string => {
   return '';
 };
 
+// A markdown image source that is a filesystem path (not a URL, not an API
+// route) is rewritten to the project file endpoint. The parser percent-encodes
+// non-ASCII characters, so decode before handing the path to the server.
+const resolveImageSrc = (src: string | undefined, projectId?: string | number): string | undefined => {
+  if (!src || !projectId) return src;
+  if (/^(https?:|data:|blob:)/i.test(src) || src.startsWith('/api/') || src.startsWith('//')) return src;
+  if (!/^(\/|\.{1,2}\/|[\w-])/.test(src)) return src;
+  return buildFileUrl(decodeFileHref(src), projectId);
+};
+
 const markdownComponents = {
   code: CodeBlock,
   blockquote: ({ children }: { children?: React.ReactNode }) => (
@@ -262,6 +272,12 @@ function MarkdownImpl({ children, className, projectId }: MarkdownProps) {
   const components = useMemo(
     () => ({
       ...markdownComponents,
+      // Agents write `![alt](/home/.../render.png)`: a filesystem path, which the
+      // browser would request from this site and get nothing. Serve such paths
+      // through the project file endpoint, like bare image paths in the text.
+      img: ({ src, alt }: { src?: string; alt?: string }) => (
+        <ImageWithLightbox src={resolveImageSrc(src, projectId)} alt={alt} />
+      ),
       a: ({ href, children: linkChildren }: { href?: string; children?: React.ReactNode }) => {
         // Prefer the href when it is a real path; otherwise fall back to the
         // link text, since models often emit `[src/foo.ts]()` with an empty href.
@@ -297,7 +313,7 @@ function MarkdownImpl({ children, className, projectId }: MarkdownProps) {
         );
       },
     }),
-    [openFileInEditor],
+    [openFileInEditor, projectId],
   );
 
   return (
