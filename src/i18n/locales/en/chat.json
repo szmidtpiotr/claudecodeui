@@ -389,6 +389,7 @@
     "remove": "Remove pasted text"
   },
   "terminalPanel": {
+    "tabLabel": "CMD",
     "toggle": "Terminal beside the chat",
     "sendMessageFirst": "Send a message first",
     "needsSession": "Send a message first: terminals belong to a conversation.",

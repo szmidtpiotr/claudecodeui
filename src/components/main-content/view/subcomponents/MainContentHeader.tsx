@@ -1,8 +1,5 @@
 import { useCallback, useRef, useState, useEffect } from 'react';
-import { SquareTerminal } from 'lucide-react';
-import { useTranslation } from 'react-i18next';
 
-import { Tooltip } from '../../../../shared/view/ui';
 import type { MainContentHeaderProps } from '../../types/types';
 
 import MobileMenuButton from './MobileMenuButton';
@@ -21,7 +18,6 @@ export default function MainContentHeader({
   onRenameSession,
   terminalPanelToggle,
 }: MainContentHeaderProps) {
-  const { t } = useTranslation('chat');
   const scrollRef = useRef<HTMLDivElement>(null);
   const [canScrollLeft, setCanScrollLeft] = useState(false);
   const [canScrollRight, setCanScrollRight] = useState(false);
@@ -57,35 +53,6 @@ export default function MainContentHeader({
           <MainContentConnectionStatus />
         </div>
 
-        {terminalPanelToggle && activeTab === 'chat' && (
-          <Tooltip
-            content={
-              terminalPanelToggle.isAvailable
-                ? t('terminalPanel.toggle', { defaultValue: 'Terminal beside the chat' })
-                : t('terminalPanel.sendMessageFirst', { defaultValue: 'Send a message first' })
-            }
-            position="bottom"
-          >
-            <button
-              type="button"
-              onClick={() => {
-                if (terminalPanelToggle.isAvailable) terminalPanelToggle.onToggle();
-              }}
-              // aria-disabled, not disabled: a disabled button gets no hover, so no tooltip.
-              aria-disabled={!terminalPanelToggle.isAvailable}
-              aria-pressed={terminalPanelToggle.isOpen}
-              aria-label={t('terminalPanel.toggle', { defaultValue: 'Terminal beside the chat' })}
-              className={`flex h-7 w-7 flex-shrink-0 items-center justify-center rounded-md transition-colors aria-disabled:cursor-not-allowed aria-disabled:opacity-40 ${
-                terminalPanelToggle.isOpen
-                  ? 'bg-primary/15 text-primary'
-                  : 'text-muted-foreground hover:bg-accent hover:text-foreground'
-              }`}
-            >
-              <SquareTerminal className="h-4 w-4" />
-            </button>
-          </Tooltip>
-        )}
-
         <div className="relative min-w-0 flex-shrink overflow-hidden sm:flex-shrink-0">
           {canScrollLeft && (
             <div className="pointer-events-none absolute inset-y-0 left-0 z-10 w-6 bg-gradient-to-r from-background to-transparent" />
@@ -99,6 +66,7 @@ export default function MainContentHeader({
               activeTab={activeTab}
               setActiveTab={setActiveTab}
               shouldShowTasksTab={shouldShowTasksTab}
+              terminalPanelToggle={terminalPanelToggle}
             />
           </div>
           {canScrollRight && (
