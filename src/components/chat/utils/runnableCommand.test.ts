@@ -45,3 +45,10 @@ test('isRunnableCommand refuses control characters the server would refuse', () 
   assert.equal(isRunnableCommand('bash', 'echo \x1b[31m'), false);
   assert.equal(isRunnableCommand('bash', 'printf "a\tb"'), true);
 });
+
+test('C1 control characters (U+0080-U+009F) are refused like the server does', () => {
+  assert.equal(isRunnableCommand('bash', 'ls\u0085rm'), false);
+  assert.equal(isRunnableCommand('bash', 'ls\u009b'), false);
+  assert.equal(isRunnableCommand('bash', 'ls\tx'), true);
+  assert.equal(isRunnableCommand('bash', 'echo żółw'), true);
+});
