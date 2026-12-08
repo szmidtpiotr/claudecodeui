@@ -12,7 +12,7 @@ import cors from 'cors';
 import mime from 'mime-types';
 import Database from 'better-sqlite3';
 
-import { AppError, FORBIDDEN_WORKSPACE_PATHS, WORKSPACES_ROOT, getOpenCodeDatabasePath, getReportedClaudeContextWindow, normalizeProjectPath, resolveClaudeContextWindow, validateWorkspacePath } from '@/shared/utils.js';
+import { AppError, FORBIDDEN_WORKSPACE_PATHS, WORKSPACES_ROOT, buildClaudeContextBudget, getClaudeModelContextWindow, getOpenCodeDatabasePath, getReportedClaudeContextWindow, normalizeProjectPath, resolveClaudeContextWindow, validateWorkspacePath } from '@/shared/utils.js';
 import {
     closeSessionsWatcher,
     initializeSessionsWatcher,
@@ -1830,43 +1830,38 @@ app.get('/api/projects/:projectId/sessions/:sessionId/token-usage', authenticate
         }
         const lines = fileContent.trim().split('\n');
 
-        // The window the SDK last reported for this session, else CONTEXT_WINDOW.
-        const contextWindow = resolveClaudeContextWindow(getReportedClaudeContextWindow(safeSessionId));
-        let inputTokens = 0;
-        let outputTokens = 0;
-
-        // Find the latest assistant message with usage data (scan from end)
+        // The context after the latest main-thread API call; sidechain
+        // (subagent) and synthetic rows hold their own context. A compaction
+        // newer than every reading means the old figure no longer applies.
+        let budget = null;
         for (let i = lines.length - 1; i >= 0; i--) {
+            let entry;
             try {
-                const entry = JSON.parse(lines[i]);
-
-                // Only count assistant messages which have usage data
-                if (entry.type === 'assistant' && entry.message?.usage) {
-                    const usage = entry.message.usage;
-
-                    // Use token counts from latest assistant message only
-                    inputTokens = usage.input_tokens || 0;
-                    outputTokens = usage.output_tokens || 0;
-
-                    break; // Stop after finding the latest assistant message
-                }
-            } catch (parseError) {
-                // Skip lines that can't be parsed
+                entry = JSON.parse(lines[i]);
+            } catch {
                 continue;
+            }
+            if (entry.isCompactSummary === true || (entry.type === 'system' && entry.subtype === 'compact_boundary')) {
+                break;
+            }
+            if (entry.type !== 'assistant' || entry.isSidechain || !entry.message?.usage || entry.message.model === '<synthetic>') {
+                continue;
+            }
+            budget = buildClaudeContextBudget(
+                entry.message.usage,
+                getReportedClaudeContextWindow(safeSessionId) ?? getClaudeModelContextWindow(entry.message.model),
+            );
+            if (budget) {
+                break;
             }
         }
 
-        const totalUsed = inputTokens + outputTokens;
-
-        res.json({
-            used: totalUsed,
-            total: contextWindow,
-            inputTokens,
-            outputTokens,
-            breakdown: {
-                input: inputTokens,
-                output: outputTokens
-            }
+        res.json(budget ?? {
+            used: 0,
+            total: resolveClaudeContextWindow(getReportedClaudeContextWindow(safeSessionId)),
+            inputTokens: 0,
+            outputTokens: 0,
+            breakdown: { input: 0, output: 0 },
         });
     } catch (error) {
         console.error('Error reading session token usage:', error);

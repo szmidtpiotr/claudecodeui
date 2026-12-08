@@ -1,128 +1,164 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react';
 import { createPortal } from 'react-dom';
-import { BarChart2, RefreshCw, X } from 'lucide-react';
+import { RefreshCw, X } from 'lucide-react';
 
 import { authenticatedFetch } from '../../../../utils/api';
 
-type Bucket = {
+/*
+ * One composer widget for the conversation's context and the subscription's
+ * plan limits. The pill shows how full the context window is; the popup
+ * breaks the context down and lists the claude.ai limits with reset times.
+ */
+
+type PlanLimit = {
   label: string;
-  pct: number | null;
-  reset_in?: string | null;
+  pct: number;
+  resetsAt?: string | null;
 };
 
 type UsageData = {
+  available?: boolean;
   plan?: string | null;
-  session?: Bucket | null;
-  weekly?: Bucket[];
+  limits?: PlanLimit[];
   error?: string | null;
+  fetchedAt?: string;
 };
 
 type ContextUsagePillProps = {
-  used: number;
-  total: number;
+  budget: Record<string, unknown> | null;
+  fallbackTotal: number;
   provider: string;
   onOpenSettings?: (tab?: string) => void;
 };
 
 const REFRESH_MS = 5 * 60 * 1000;
+const POPUP_WIDTH = 300;
 
-// The usage tool reports an expired/invalid claude.ai cookie as a plain error
-// string; treat those as "re-auth needed" so the user gets a way out.
-function isAuthError(error: string): boolean {
-  return /session\s*key|not logged in|expired|unauthori[sz]ed|401|403/i.test(error);
+function readNumber(value: unknown): number {
+  const parsed = Number(value);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
 }
 
-function pctColor(pct: number): string {
-  if (pct < 50) return 'text-blue-500 dark:text-blue-400';
-  if (pct < 75) return 'text-amber-500 dark:text-amber-400';
-  return 'text-red-500 dark:text-red-400';
+function formatTokens(value: number): string {
+  if (value <= 0) return '0';
+  if (value >= 999_500) return `${(value / 1_000_000).toFixed(value >= 9_950_000 || value % 1_000_000 === 0 ? 0 : 1)}M`;
+  if (value >= 9_950) return `${Math.round(value / 1_000)}K`;
+  if (value >= 1_000) return `${(value / 1_000).toFixed(1)}K`;
+  return String(Math.round(value));
 }
 
-function ProgressBar({ pct, className = '' }: { pct: number; className?: string }) {
-  const fill =
-    pct < 50 ? 'bg-blue-500 dark:bg-blue-400'
-    : pct < 75 ? 'bg-amber-500 dark:bg-amber-400'
-    : 'bg-red-500 dark:bg-red-400';
+function formatResetIn(iso: string | null | undefined): string | null {
+  if (!iso) return null;
+  const ms = new Date(iso).getTime() - Date.now();
+  if (!Number.isFinite(ms)) return null;
+  if (ms <= 0) return 'now';
+  const minutes = Math.round(ms / 60_000);
+  const days = Math.floor(minutes / 1440);
+  const hours = Math.floor((minutes % 1440) / 60);
+  const mins = minutes % 60;
+  if (days > 0) return `${days}d ${hours}h`;
+  if (hours > 0) return `${hours}h ${mins}m`;
+  return `${mins}m`;
+}
+
+function level(pct: number): 'ok' | 'warn' | 'high' {
+  if (pct >= 80) return 'high';
+  if (pct >= 60) return 'warn';
+  return 'ok';
+}
+
+const TEXT_COLOR = {
+  ok: 'text-foreground',
+  warn: 'text-amber-600 dark:text-amber-400',
+  high: 'text-red-600 dark:text-red-400',
+} as const;
+
+const FILL_COLOR = {
+  ok: 'bg-primary',
+  warn: 'bg-amber-500 dark:bg-amber-400',
+  high: 'bg-red-500 dark:bg-red-400',
+} as const;
+
+function Bar({ pct, className = '' }: { pct: number; className?: string }) {
   return (
     <div className={`h-1.5 w-full overflow-hidden rounded-full bg-muted ${className}`}>
       <div
-        className={`h-full rounded-full transition-all ${fill}`}
-        style={{ width: `${Math.min(100, pct)}%` }}
+        className={`h-full rounded-full transition-all ${FILL_COLOR[level(pct)]}`}
+        // A sliver stays visible for a non-empty context so the bar never looks broken.
+        style={{ width: `${pct > 0 ? Math.max(1.5, Math.min(100, pct)) : 0}%` }}
       />
     </div>
   );
 }
 
-export default function ContextUsagePill({ used, total, provider, onOpenSettings }: ContextUsagePillProps) {
+function Row({ label, value, hint }: { label: string; value: string; hint?: string }) {
+  return (
+    <div className="flex items-baseline justify-between gap-3 text-xs" title={hint}>
+      <span className="text-muted-foreground">{label}</span>
+      <span className="tabular-nums text-foreground">{value}</span>
+    </div>
+  );
+}
+
+export default function ContextUsagePill({ budget, fallbackTotal, provider, onOpenSettings }: ContextUsagePillProps) {
   const [isOpen, setIsOpen] = useState(false);
-  const [hoverTimer, setHoverTimer] = useState<ReturnType<typeof setTimeout> | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const popupRef = useRef<HTMLDivElement>(null);
   const [popupStyle, setPopupStyle] = useState<CSSProperties | null>(null);
-
-  // Usage data state
-  const [hasKey, setHasKey] = useState<boolean | null>(null);
-  const [usageData, setUsageData] = useState<UsageData | null>(null);
+  const [usage, setUsage] = useState<UsageData | null>(null);
   const [loadingUsage, setLoadingUsage] = useState(false);
-  const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
-  const ctxPct = total > 0 ? Math.min(100, (used / total) * 100) : 0;
-  const sessionPct = usageData?.session?.pct ?? null;
-
-  useEffect(() => {
-    if (provider !== 'claude') return;
-    authenticatedFetch('/api/user/claude-session-key')
-      .then((r) => r.json() as Promise<{ success: boolean; hasKey: boolean }>)
-      .then((b) => { if (b.success) setHasKey(b.hasKey); })
-      .catch(() => setHasKey(false));
-  }, [provider]);
+  const isClaude = provider === 'claude';
+  const used = readNumber(budget?.used);
+  const total = readNumber(budget?.total) || fallbackTotal;
+  const pct = total > 0 ? Math.min(100, (used / total) * 100) : 0;
+  const ctxLevel = level(pct);
+  const cacheRead = readNumber(budget?.cacheReadTokens);
+  const cacheCreation = readNumber(budget?.cacheCreationTokens);
+  const input = readNumber(budget?.inputTokens);
+  const output = readNumber(budget?.outputTokens);
+  const hasBreakdown = cacheRead + cacheCreation > 0;
+  const windowAssumed = isClaude && budget != null && budget.windowReported === false;
 
   const fetchUsage = useCallback(async (force = false) => {
-    if (provider !== 'claude') return;
+    if (!isClaude) return;
     setLoadingUsage(true);
     try {
-      const url = force ? '/api/usage/claude?refresh=1' : '/api/usage/claude';
-      const res = await authenticatedFetch(url);
-      const body = await res.json() as { success: boolean; hasSessionKey: boolean; data: UsageData | null };
-      if (body.success) {
-        setHasKey(body.hasSessionKey);
-        if (body.hasSessionKey && body.data) setUsageData(body.data);
-      }
+      const res = await authenticatedFetch(force ? '/api/usage/claude?refresh=1' : '/api/usage/claude');
+      const body = await res.json() as { success: boolean; data: UsageData | null };
+      if (body.success) setUsage(body.data);
     } catch {
-      // silent
+      setUsage({ available: true, limits: [], error: 'Could not reach the server.' });
     } finally {
       setLoadingUsage(false);
     }
-  }, [provider]);
+  }, [isClaude]);
 
   useEffect(() => {
-    if (!hasKey) return;
+    if (!isClaude) return;
     void fetchUsage();
-    intervalRef.current = setInterval(() => void fetchUsage(), REFRESH_MS);
-    return () => { if (intervalRef.current) clearInterval(intervalRef.current); };
-  }, [hasKey, fetchUsage]);
+    const id = setInterval(() => void fetchUsage(), REFRESH_MS);
+    return () => clearInterval(id);
+  }, [isClaude, fetchUsage]);
+
+  // Opening the popup refreshes the limits (the server caches for 2 minutes).
+  useEffect(() => {
+    if (isOpen) void fetchUsage();
+  }, [isOpen, fetchUsage]);
 
   const updatePopupPosition = useCallback(() => {
     const trigger = triggerRef.current;
     const popup = popupRef.current;
-    if (!trigger || !popup || typeof window === 'undefined') return;
-
+    if (!trigger || !popup) return;
     const rect = trigger.getBoundingClientRect();
     const pad = 12;
-    const width = 260;
-    const measuredH = popup.offsetHeight || 240;
-    const spaceAbove = rect.top - pad;
-    const openAbove = spaceAbove >= measuredH;
-
-    let left = rect.left + rect.width / 2 - width / 2;
-    left = Math.max(pad, Math.min(left, window.innerWidth - width - pad));
-
-    const top = openAbove
-      ? rect.top - measuredH - 8
-      : rect.bottom + 8;
-
-    setPopupStyle({ position: 'fixed', top, left, width, zIndex: 80 });
+    const width = Math.min(POPUP_WIDTH, window.innerWidth - pad * 2);
+    const height = popup.offsetHeight || 320;
+    const openAbove = rect.top - pad >= height;
+    const left = Math.max(pad, Math.min(rect.right - width, window.innerWidth - width - pad));
+    const top = openAbove ? rect.top - height - 8 : Math.min(rect.bottom + 8, window.innerHeight - height - pad);
+    setPopupStyle({ position: 'fixed', top: Math.max(pad, top), left, width, zIndex: 80 });
   }, []);
 
   useEffect(() => {
@@ -135,34 +171,28 @@ export default function ContextUsagePill({ used, total, provider, onOpenSettings
       window.removeEventListener('resize', updatePopupPosition);
       window.removeEventListener('scroll', updatePopupPosition, true);
     };
-  }, [isOpen, updatePopupPosition]);
+  }, [isOpen, updatePopupPosition, usage]);
 
   useEffect(() => {
     if (!isOpen) return;
-    const handler = (e: PointerEvent) => {
+    const onPointer = (e: PointerEvent) => {
       const t = e.target;
       if (!(t instanceof Node)) return;
       if (containerRef.current?.contains(t) || popupRef.current?.contains(t)) return;
       setIsOpen(false);
     };
-    document.addEventListener('pointerdown', handler, true);
-    return () => document.removeEventListener('pointerdown', handler, true);
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setIsOpen(false); };
+    document.addEventListener('pointerdown', onPointer, true);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('pointerdown', onPointer, true);
+      document.removeEventListener('keydown', onKey);
+    };
   }, [isOpen]);
 
-  const openPopup = () => setIsOpen(true);
-  const closePopup = () => setIsOpen(false);
-
-  const handleMouseEnter = () => {
-    const t = setTimeout(openPopup, 300);
-    setHoverTimer(t);
-  };
-  const handleMouseLeave = () => {
-    if (hoverTimer) { clearTimeout(hoverTimer); setHoverTimer(null); }
-  };
-
-  const allModels = usageData?.weekly?.find((b) => b.label === 'All models');
-  const weeklyPct = allModels?.pct ?? null;
-  const authExpired = !!usageData?.error && isAuthError(usageData.error);
+  const limits = usage?.limits ?? [];
+  const worstLimit = limits.reduce<PlanLimit | null>((worst, l) => (!worst || l.pct > worst.pct ? l : worst), null);
+  const limitWarning = worstLimit && level(worstLimit.pct) !== 'ok' ? worstLimit : null;
 
   return (
     <div ref={containerRef} className="relative">
@@ -170,184 +200,131 @@ export default function ContextUsagePill({ used, total, provider, onOpenSettings
         ref={triggerRef}
         type="button"
         onClick={() => setIsOpen((v) => !v)}
-        onMouseEnter={handleMouseEnter}
-        onMouseLeave={handleMouseLeave}
-        className={`flex h-7 items-center gap-1.5 rounded-md border px-2 text-xs font-medium transition-all duration-150 ${
-          ctxPct >= 75
-            ? 'border-red-300/60 bg-red-50 text-red-700 dark:border-red-600/40 dark:bg-red-900/15 dark:text-red-300'
-            : ctxPct >= 50
-              ? 'border-amber-300/60 bg-amber-50 text-amber-700 dark:border-amber-600/40 dark:bg-amber-900/15 dark:text-amber-300'
-              : 'border-border/60 bg-muted/50 text-muted-foreground hover:bg-muted hover:text-foreground'
-        }`}
+        aria-expanded={isOpen}
+        title={`Context: ${used.toLocaleString()} of ${total.toLocaleString()} tokens`}
+        className="flex h-9 items-center gap-2 rounded-lg border border-border/70 bg-background/70 px-2.5 text-xs shadow-sm transition-colors hover:border-primary/30"
       >
-        <span className="text-[10px] uppercase tracking-wider opacity-60">ctx</span>
-        <span className={`tabular-nums ${pctColor(ctxPct)}`}>
-          {ctxPct.toFixed(0)}%
+        <span className="hidden w-10 sm:block"><Bar pct={pct} /></span>
+        <span className={`font-medium tabular-nums ${TEXT_COLOR[ctxLevel]}`}>
+          {formatTokens(used)}
+          <span className="hidden text-muted-foreground sm:inline"> / {formatTokens(total)}</span>
         </span>
-        {provider === 'claude' && sessionPct !== null && (
-          <>
-            <span className="opacity-30">·</span>
-            <span className={`tabular-nums ${pctColor(sessionPct)}`}>{sessionPct}%</span>
-          </>
-        )}
-        {provider === 'claude' && hasKey === false && onOpenSettings && (
-          <>
-            <span className="opacity-30">·</span>
-            <BarChart2 className="h-3 w-3 opacity-40" />
-          </>
-        )}
-        {provider === 'claude' && authExpired && (
-          <>
-            <span className="opacity-30">·</span>
-            <BarChart2 className="h-3 w-3 text-red-500 dark:text-red-400" />
-          </>
+        <span className={`tabular-nums sm:hidden ${TEXT_COLOR[ctxLevel]}`}>{Math.round(pct)}%</span>
+        {limitWarning && (
+          <span
+            className={`h-1.5 w-1.5 rounded-full ${FILL_COLOR[level(limitWarning.pct)]}`}
+            title={`${limitWarning.label} limit at ${limitWarning.pct}%`}
+          />
         )}
       </button>
 
-      {isOpen && typeof document !== 'undefined' && createPortal(
+      {isOpen && createPortal(
         <div
           ref={popupRef}
-          style={popupStyle || { position: 'fixed', top: 0, left: 0, visibility: 'hidden' }}
-          className="flex flex-col overflow-hidden rounded-xl border border-border bg-popover shadow-xl"
+          role="dialog"
+          aria-label="Context and usage"
+          style={popupStyle || { position: 'fixed', top: 0, left: 0, width: POPUP_WIDTH, visibility: 'hidden' }}
+          className="flex flex-col overflow-hidden rounded-xl border border-border bg-popover text-popover-foreground shadow-xl"
         >
-          {/* Header */}
-          <div className="flex items-center justify-between border-b border-border px-3 py-2.5">
-            <h3 className="text-xs font-semibold text-foreground">Context &amp; Usage</h3>
+          <div className="flex items-center justify-between border-b border-border px-3.5 py-2.5">
+            <h3 className="text-sm font-semibold">Context &amp; usage</h3>
             <button
               type="button"
-              onClick={closePopup}
+              onClick={() => setIsOpen(false)}
               className="rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+              aria-label="Close"
             >
               <X className="h-3.5 w-3.5" />
             </button>
           </div>
 
-          {/* Context section */}
-          <div className="space-y-2 px-3 py-3">
-            <p className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">Context window</p>
-            <ProgressBar pct={ctxPct} />
-            <div className="flex items-center justify-between text-xs">
-              <span className={`font-medium tabular-nums ${pctColor(ctxPct)}`}>{ctxPct.toFixed(1)}% used</span>
-              <span className="tabular-nums text-muted-foreground">
-                {used.toLocaleString()} / {total.toLocaleString()}
-              </span>
+          <section className="space-y-2.5 px-3.5 py-3">
+            <div className="flex items-baseline justify-between">
+              <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Conversation context</p>
+              <span className={`text-xs font-semibold tabular-nums ${TEXT_COLOR[ctxLevel]}`}>{pct.toFixed(1)}%</span>
             </div>
-            <div className="flex justify-between text-[11px] text-muted-foreground/70">
-              <span>Free</span>
-              <span className="tabular-nums">{Math.max(0, total - used).toLocaleString()} tokens</span>
-            </div>
-          </div>
-
-          {/* Usage section — Claude provider only */}
-          {provider === 'claude' && (
-            <>
-              <div className="border-t border-border/50" />
-              <div className="px-3 py-3">
-                <div className="mb-2 flex items-center justify-between">
-                  <p className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
-                    Claude.ai subscription
-                  </p>
-                  {hasKey && (
-                    <button
-                      type="button"
-                      onClick={() => void fetchUsage(true)}
-                      disabled={loadingUsage}
-                      className="rounded p-0.5 text-muted-foreground/50 hover:text-muted-foreground disabled:opacity-30"
-                      title="Refresh usage"
-                    >
-                      <RefreshCw className={`h-3 w-3 ${loadingUsage ? 'animate-spin' : ''}`} />
-                    </button>
-                  )}
-                </div>
-
-                {hasKey === null || (hasKey && !usageData) ? (
-                  <div className="flex items-center gap-1.5 text-xs text-muted-foreground/50">
-                    <RefreshCw className="h-3 w-3 animate-spin" />
-                    <span>Loading…</span>
-                  </div>
-                ) : !hasKey ? (
-                  <div className="space-y-1.5">
-                    <p className="text-xs text-muted-foreground/70">Usage tracking not configured.</p>
-                    {onOpenSettings && (
-                      <button
-                        type="button"
-                        onClick={() => { closePopup(); onOpenSettings(); }}
-                        className="text-xs text-primary hover:underline"
-                      >
-                        Set up in Settings →
-                      </button>
-                    )}
-                  </div>
-                ) : usageData ? (
-                  <div className="space-y-1.5">
-                    {usageData.plan && (
-                      <div className="flex justify-between text-xs">
-                        <span className="text-muted-foreground">Plan</span>
-                        <span className="font-medium capitalize">{usageData.plan}</span>
-                      </div>
-                    )}
-                    {usageData.session && sessionPct !== null && (
-                      <div className="space-y-0.5">
-                        <div className="flex justify-between text-xs">
-                          <span className="text-muted-foreground">Session</span>
-                          <span className={`font-medium tabular-nums ${pctColor(sessionPct)}`}>{sessionPct}%</span>
-                        </div>
-                        {usageData.session.reset_in && (
-                          <p className="text-right text-[10px] text-muted-foreground/50">resets in {usageData.session.reset_in}</p>
-                        )}
-                      </div>
-                    )}
-                    {allModels && weeklyPct !== null && (
-                      <div className="space-y-0.5">
-                        <div className="flex justify-between text-xs">
-                          <span className="text-muted-foreground">Weekly</span>
-                          <span className={`font-medium tabular-nums ${pctColor(weeklyPct)}`}>{weeklyPct}%</span>
-                        </div>
-                        {allModels.reset_in && (
-                          <p className="text-right text-[10px] text-muted-foreground/50">resets in {allModels.reset_in}</p>
-                        )}
-                      </div>
-                    )}
-                    {usageData.error && isAuthError(usageData.error) ? (
-                      <div className="space-y-1">
-                        <p className="text-xs text-destructive">Session key expired.</p>
-                        {onOpenSettings && (
-                          <button
-                            type="button"
-                            onClick={() => { closePopup(); onOpenSettings(); }}
-                            className="text-xs text-primary hover:underline"
-                          >
-                            Update key in Settings →
-                          </button>
-                        )}
-                      </div>
-                    ) : usageData.error ? (
-                      <p className="text-xs text-destructive">{usageData.error}</p>
-                    ) : null}
-                  </div>
-                ) : null}
+            <Bar pct={pct} className="h-2" />
+            <p className="text-xs tabular-nums text-muted-foreground">
+              <span className="font-medium text-foreground">{used.toLocaleString()}</span> of {total.toLocaleString()} tokens
+              {' · '}{formatTokens(Math.max(0, total - used))} free
+            </p>
+            {budget == null && (
+              <p className="text-[11px] text-muted-foreground">No reading yet — it appears after the first reply.</p>
+            )}
+            {hasBreakdown && (
+              <div className="space-y-1 rounded-lg bg-muted/40 px-2.5 py-2">
+                <Row label="Read from cache" value={cacheRead.toLocaleString()} hint="Earlier conversation the model re-read from the prompt cache" />
+                <Row label="Written to cache" value={cacheCreation.toLocaleString()} hint="New context stored in the prompt cache on the last call" />
+                <Row label="New input" value={input.toLocaleString()} />
+                <Row label="Last reply" value={output.toLocaleString()} />
               </div>
-            </>
+            )}
+            {windowAssumed && (
+              <p className="text-[11px] text-muted-foreground">Window size assumed; the exact one arrives when this turn ends.</p>
+            )}
+          </section>
+
+          {isClaude && (
+            <section className="space-y-2.5 border-t border-border/60 px-3.5 py-3">
+              <div className="flex items-center justify-between">
+                <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                  Plan limits{usage?.plan ? ` · ${usage.plan}` : ''}
+                </p>
+                <button
+                  type="button"
+                  onClick={() => void fetchUsage(true)}
+                  disabled={loadingUsage}
+                  className="rounded p-0.5 text-muted-foreground/60 hover:text-foreground disabled:opacity-40"
+                  title="Refresh limits"
+                  aria-label="Refresh limits"
+                >
+                  <RefreshCw className={`h-3 w-3 ${loadingUsage ? 'animate-spin' : ''}`} />
+                </button>
+              </div>
+
+              {usage == null ? (
+                <p className="text-xs text-muted-foreground">Loading…</p>
+              ) : (
+                <>
+                  {limits.map((limit) => {
+                    const resetIn = formatResetIn(limit.resetsAt);
+                    return (
+                      <div key={limit.label} className="space-y-1">
+                        <div className="flex items-baseline justify-between text-xs">
+                          <span className="text-muted-foreground">{limit.label}</span>
+                          <span className={`font-medium tabular-nums ${TEXT_COLOR[level(limit.pct)]}`}>{limit.pct}%</span>
+                        </div>
+                        <Bar pct={limit.pct} />
+                        {resetIn && <p className="text-right text-[10px] text-muted-foreground">resets in {resetIn}</p>}
+                      </div>
+                    );
+                  })}
+                  {limits.length === 0 && !usage.error && (
+                    <p className="text-xs text-muted-foreground">No active limits reported.</p>
+                  )}
+                  {usage.error && <p className="text-xs text-muted-foreground">{usage.error}</p>}
+                </>
+              )}
+            </section>
           )}
 
-          {/* Footer note */}
-          <div className="space-y-1.5 border-t border-border/50 bg-muted/30 px-3 py-2">
+          <div className="space-y-1 border-t border-border/60 bg-muted/30 px-3.5 py-2">
             {onOpenSettings && (
               <button
                 type="button"
-                onClick={() => { closePopup(); onOpenSettings('stats'); }}
-                className="flex w-full items-center justify-between text-[11px] font-medium text-blue-500 hover:text-blue-400 dark:text-blue-400"
+                onClick={() => { setIsOpen(false); onOpenSettings('stats'); }}
+                className="flex w-full items-center justify-between text-xs font-medium text-primary hover:underline"
               >
-                Token history & daily stats
+                Token history &amp; daily stats
                 <span aria-hidden>→</span>
               </button>
             )}
-            <p className="text-[10px] text-muted-foreground/60">
-              For per-category breakdown, run <code className="rounded bg-muted px-1">/context</code> in Claude CLI
+            <p className="text-[10px] text-muted-foreground">
+              Per-category breakdown: <code className="rounded bg-muted px-1">/context</code> in the chat
             </p>
           </div>
         </div>,
-        document.body
+        document.body,
       )}
     </div>
   );

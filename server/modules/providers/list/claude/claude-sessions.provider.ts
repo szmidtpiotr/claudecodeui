@@ -6,8 +6,11 @@ import readline from 'node:readline';
 import type { IProviderSessions } from '@/shared/interfaces.js';
 import type { AnyRecord, FetchHistoryOptions, FetchHistoryResult, NormalizedMessage } from '@/shared/types.js';
 import {
+  buildClaudeContextBudget,
   createNormalizedMessage,
   generateMessageId,
+  getClaudeModelContextWindow,
+  getReportedClaudeContextWindow,
   isClaudeNonTurnMessageRow,
   readObjectRecord,
 } from '@/shared/utils.js';
@@ -107,6 +110,37 @@ async function parseAgentTools(filePath: string): Promise<AnyRecord[]> {
   }
 
   return tools;
+}
+
+/**
+ * The context size after the session's latest main-thread API call, so the
+ * counter shows the real figure right after a reload, not only after the next
+ * turn. Sidechain (subagent) rows and synthetic rows hold their own context.
+ */
+function readLastClaudeContextBudget(rows: AnyRecord[], sessionId: string): AnyRecord | null {
+  for (let index = rows.length - 1; index >= 0; index -= 1) {
+    const row = rows[index];
+    // Readings older than a compaction describe a context that is gone.
+    if (row?.isCompactSummary === true || (row?.type === 'system' && row?.subtype === 'compact_boundary')) {
+      return null;
+    }
+    if (
+      row?.type !== 'assistant'
+      || row.isSidechain
+      || !row.message?.usage
+      || row.message?.model === '<synthetic>'
+    ) {
+      continue;
+    }
+    const budget = buildClaudeContextBudget(
+      row.message.usage,
+      getReportedClaudeContextWindow(sessionId) ?? getClaudeModelContextWindow(row.message.model),
+    );
+    if (budget) {
+      return budget;
+    }
+  }
+  return null;
 }
 
 async function getSessionMessages(
@@ -757,6 +791,7 @@ export class ClaudeSessionsProvider implements IProviderSessions {
     }
 
     const rawMessages = recoverTaskNotificationRows(Array.isArray(result) ? result : (result.messages || []));
+    const tokenUsage = readLastClaudeContextBudget(rawMessages, sessionId);
 
     const toolResultMap = new Map<string, ClaudeToolResult>();
     for (const raw of rawMessages) {
@@ -822,6 +857,7 @@ export class ClaudeSessionsProvider implements IProviderSessions {
       hasMore,
       offset: normalizedOffset,
       limit: normalizedLimit,
+      ...(tokenUsage ? { tokenUsage } : {}),
     };
   }
 }
