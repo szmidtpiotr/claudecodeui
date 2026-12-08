@@ -70,6 +70,8 @@ export type TerminalPanelController = {
   closeTab: (tab: number) => Promise<void>;
   /** Tabs added here that the server has not listed yet: they connect with `create: true`. */
   freshTabs: number[];
+  /** False until the first tab list of this conversation came back: "+" waits for it. */
+  tabsLoaded: boolean;
   /** The tab's process ended (server said so): drop it without asking the server. */
   removeTab: (tab: number) => void;
   /** Re-reads the conversation's tabs from the server (other devices may have changed them). */
@@ -102,6 +104,8 @@ export function useTerminalPanel(sessionId: string | null, isMobile = false): Te
   const [serverTabs, setServerTabs] = useState<number[]>([]);
   const [localTabs, setLocalTabs] = useState<number[]>([]);
   const [activeTab, setActiveTabState] = useState<number | null>(null);
+  const [tabsLoaded, setTabsLoaded] = useState(false);
+  const tabsLoadedRef = useRef(false);
   const [error, setError] = useState<string | null>(null);
   const [isResizing, setIsResizing] = useState(false);
   const panelRef = useRef<HTMLDivElement>(null);
@@ -129,6 +133,8 @@ export function useTerminalPanel(sessionId: string | null, isMobile = false): Te
     if (isMobileRef.current) setIsOpen(false);
     setServerTabs([]);
     setLocalTabs([]);
+    tabsLoadedRef.current = false;
+    setTabsLoaded(false);
     setActiveTabState(null);
     setError(null);
   }, [sessionId]);
@@ -146,10 +152,15 @@ export function useTerminalPanel(sessionId: string | null, isMobile = false): Te
       tabsRef.current = mergeTabs(listed, fresh);
       setServerTabs(listed);
       setLocalTabs(fresh);
+      tabsLoadedRef.current = true;
+      setTabsLoaded(true);
       return listed;
     } catch (err) {
       if (sessionIdRef.current === currentSession) {
         setError(err instanceof Error ? err.message : String(err));
+        // A failed read still ends the wait: "+" must not stay off for good.
+        tabsLoadedRef.current = true;
+        setTabsLoaded(true);
       }
       return null;
     }
@@ -185,6 +196,10 @@ export function useTerminalPanel(sessionId: string | null, isMobile = false): Te
 
   // The tmux session is created by the server when the tab's terminal connects.
   const addTab = useCallback(async (): Promise<number> => {
+    // Before the server's list is known, the next free number may be taken.
+    if (!tabsLoadedRef.current) {
+      await refreshTabs();
+    }
     const tab = nextFreeTab(tabsRef.current);
     if (tab > MAX_TERMINAL_TAB) {
       throw new Error('Too many terminal tabs');
@@ -195,7 +210,7 @@ export function useTerminalPanel(sessionId: string | null, isMobile = false): Te
     setActiveTabState(tab);
     setIsOpen(true);
     return tab;
-  }, []);
+  }, [refreshTabs]);
 
   const removeTab = useCallback((tab: number) => {
     const before = tabsRef.current;
@@ -231,7 +246,7 @@ export function useTerminalPanel(sessionId: string | null, isMobile = false): Te
       void (async () => {
         try {
           let known = tabsRef.current;
-          if (known.length === 0) {
+          if (known.length === 0 || !tabsLoadedRef.current) {
             await refreshTabs();
             if (sessionIdRef.current !== currentSession) return;
             known = tabsRef.current;
@@ -303,6 +318,7 @@ export function useTerminalPanel(sessionId: string | null, isMobile = false): Te
     addTab,
     closeTab,
     freshTabs: localTabs,
+    tabsLoaded,
     removeTab,
     refreshTabs,
     error,

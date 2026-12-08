@@ -7,6 +7,7 @@ import Shell from '../../shell/view/Shell';
 import type { Project } from '../../../types/app';
 import { sendTextToChat } from '../../../utils/chatBridge';
 import type { TerminalPanelController } from '../hooks/useTerminalPanel';
+import { pruneSelections } from '../utils/terminalPanelState';
 
 import TerminalTextOverlay from './TerminalTextOverlay';
 
@@ -125,6 +126,12 @@ export default function TerminalPanel({ panel, selectedProject, isMobile, isVisi
     setOverlayTab(null);
   }, [sessionId]);
 
+  // A closed or ended tab takes its selection (and its overlay) with it.
+  useEffect(() => {
+    setSelections((previous) => pruneSelections(previous, tabs));
+    setOverlayTab((previous) => (previous !== null && !tabs.includes(previous) ? null : previous));
+  }, [tabs]);
+
   const activeSelection = activeTab !== null ? selections[activeTab] ?? '' : '';
 
   const sendToChat = useCallback(
@@ -220,7 +227,7 @@ export default function TerminalPanel({ panel, selectedProject, isMobile, isVisi
           <button
             type="button"
             onClick={handleAdd}
-            disabled={!sessionId}
+            disabled={!sessionId || !panel.tabsLoaded}
             className="shrink-0 rounded px-1.5 py-1 text-gray-300 hover:bg-gray-700 disabled:opacity-40"
             title={t('terminalPanel.newTab', { defaultValue: 'New terminal' })}
             aria-label={t('terminalPanel.newTab', { defaultValue: 'New terminal' })}
@@ -282,7 +289,8 @@ export default function TerminalPanel({ panel, selectedProject, isMobile, isVisi
             <button
               type="button"
               onClick={handleAdd}
-              className="flex items-center gap-2 rounded-md bg-gray-700 px-3 py-2 text-sm text-gray-100 hover:bg-gray-600"
+              disabled={!panel.tabsLoaded}
+              className="flex items-center gap-2 disabled:opacity-40 rounded-md bg-gray-700 px-3 py-2 text-sm text-gray-100 hover:bg-gray-600"
             >
               <Plus className="h-4 w-4" />
               {t('terminalPanel.newTab', { defaultValue: 'New terminal' })}

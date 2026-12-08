@@ -4,6 +4,7 @@ import test from 'node:test';
 import {
   PANEL_PREFS_KEY,
   confirmFreshTabs,
+  pruneSelections,
   tabAfterRemoval,
   initialPanelOpen,
   mergeTabs,
@@ -91,4 +92,10 @@ test('after a tab is removed the neighbour at the same place becomes active', ()
   assert.equal(tabAfterRemoval([1, 2, 3], 2, 1), 1);
   assert.equal(tabAfterRemoval([1], 1, 1), null);
   assert.equal(tabAfterRemoval([1, 2], 2, null), null);
+});
+
+test('the stored "To chat" selection of a removed tab is forgotten', () => {
+  assert.deepEqual(pruneSelections({ 1: 'a', 2: 'b' }, [1]), { 1: 'a' });
+  const same = { 1: 'a' };
+  assert.equal(pruneSelections(same, [1, 2]), same);
 });

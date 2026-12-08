@@ -85,3 +85,13 @@ export const tabAfterRemoval = (tabs: number[], removed: number, active: number 
   if (remaining.length === 0) return null;
   return remaining[Math.min(Math.max(index, 0), remaining.length - 1)];
 };
+
+/** Keeps only the selections of tabs that still exist (same object when nothing goes). */
+export const pruneSelections = (
+  selections: Record<number, string>,
+  tabs: number[],
+): Record<number, string> => {
+  const kept = Object.entries(selections).filter(([tab]) => tabs.includes(Number(tab)));
+  if (kept.length === Object.keys(selections).length) return selections;
+  return Object.fromEntries(kept) as Record<number, string>;
+};
