@@ -395,6 +395,16 @@
     "closeTab": "Close terminal {{tab}} (ends it)",
     "hide": "Hide the terminal panel (terminals keep running)",
     "backToChat": "Chat",
-    "resize": "Drag to resize"
+    "resize": "Drag to resize",
+    "select": "Select",
+    "selectTitle": "Show the terminal text to select from",
+    "toChat": "To chat",
+    "toChatTitle": "Send the selected text to the chat (Shift+drag selects)",
+    "overlay": {
+      "hint": "Select text, then send it to the chat or copy it.",
+      "copy": "Copy",
+      "close": "Close",
+      "failed": "Could not read the terminal"
+    }
   }
 }

@@ -37,6 +37,7 @@ import { hasSoftKeyboard } from '../../../utils/device';
 import { readPasteSettings } from '../../../hooks/usePasteSettings';
 import {
   type PastedTextBlock,
+  appendBlock,
   blocksInInput,
   expandPastedText,
   nextPastedTextId,
@@ -45,6 +46,7 @@ import {
   removePastedTextMarker,
   shouldCollapsePaste,
 } from '../utils/pastedText';
+import { CHAT_ADD_BLOCK_EVENT, type ChatAddBlockDetail } from '../../../utils/chatBridge';
 
 /** A non-image file saved in the project; the agent reads it by its path. */
 export type AttachedFile = { name: string; path: string; size: number };
@@ -895,6 +897,31 @@ export function useChatComposerState({
     },
     [handleImageFiles, handleOtherFiles],
   );
+
+  // Text sent from the terminal panel ("To chat") arrives as a block.
+  useEffect(() => {
+    const handleAddBlock = (event: Event) => {
+      const text = (event as CustomEvent<ChatAddBlockDetail>).detail?.text;
+      if (typeof text !== 'string' || text === '') {
+        return;
+      }
+      // Refs first, synchronously: a second block sent before the re-render
+      // must not reuse this block's id.
+      const next = appendBlock(inputValueRef.current, pastedBlocksRef.current, text);
+      pastedBlocksRef.current = next.blocks;
+      inputValueRef.current = next.input;
+      setPastedBlocks(next.blocks);
+      setInput(next.input);
+      requestAnimationFrame(() => {
+        const textarea = textareaRef.current;
+        if (!textarea) return;
+        textarea.focus();
+        textarea.setSelectionRange(next.input.length, next.input.length);
+      });
+    };
+    window.addEventListener(CHAT_ADD_BLOCK_EVENT, handleAddBlock);
+    return () => window.removeEventListener(CHAT_ADD_BLOCK_EVENT, handleAddBlock);
+  }, []);
 
   const { getRootProps, getInputProps, isDragActive, open } = useDropzone({
     // Any raster image; big or non-uploadable ones (HEIC, 12MB JPEG) are

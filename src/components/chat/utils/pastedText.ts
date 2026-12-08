@@ -38,6 +38,21 @@ export const expandPastedText = (input: string, blocks: PastedTextBlock[]): stri
   return result;
 };
 
+/**
+ * Adds text as a block whatever its length (text sent from the terminal
+ * panel): the marker goes at the end of the input, after a space unless the
+ * input is empty or already ends in whitespace.
+ */
+export const appendBlock = (
+  input: string,
+  blocks: PastedTextBlock[],
+  text: string,
+): { input: string; blocks: PastedTextBlock[] } => {
+  const block: PastedTextBlock = { id: nextPastedTextId(blocks), text };
+  const separator = input === '' || /\s$/.test(input) ? '' : ' ';
+  return { input: `${input}${separator}${pastedTextMarker(block)}`, blocks: [...blocks, block] };
+};
+
 export const removePastedTextMarker = (input: string, block: PastedTextBlock): string =>
   input.split(pastedTextMarker(block)).join('');
 

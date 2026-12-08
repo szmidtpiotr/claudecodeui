@@ -1,10 +1,18 @@
-import { useMemo } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { TouchEvent as ReactTouchEvent } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ArrowLeft, PanelRightClose, Plus, X } from 'lucide-react';
+import { ArrowLeft, MessageSquarePlus, PanelRightClose, Plus, TextSelect, X } from 'lucide-react';
 
 import Shell from '../../shell/view/Shell';
 import type { Project } from '../../../types/app';
+import { sendTextToChat } from '../../../utils/chatBridge';
 import type { TerminalPanelController } from '../hooks/useTerminalPanel';
+
+import TerminalTextOverlay from './TerminalTextOverlay';
+
+// Holding a finger this long on the terminal opens the text overlay.
+const LONG_PRESS_MS = 500;
+const LONG_PRESS_SLOP_PX = 10;
 
 type TerminalPanelProps = {
   panel: TerminalPanelController;
@@ -19,13 +27,59 @@ type TabShellProps = {
   sessionId: string;
   tab: number;
   isActive: boolean;
+  onSelectionChange: (tab: number, text: string) => void;
+  onLongPress: () => void;
 };
 
-function TabShell({ selectedProject, sessionId, tab, isActive }: TabShellProps) {
+function TabShell({ selectedProject, sessionId, tab, isActive, onSelectionChange, onLongPress }: TabShellProps) {
   const terminalTab = useMemo(() => ({ sessionId, tab }), [sessionId, tab]);
+  const handleSelection = useCallback((text: string) => onSelectionChange(tab, text), [onSelectionChange, tab]);
+
+  // Long press on a touch screen (xterm itself has no touch selection).
+  const pressRef = useRef<{ timer: number; x: number; y: number } | null>(null);
+  const cancelPress = useCallback(() => {
+    if (pressRef.current) {
+      window.clearTimeout(pressRef.current.timer);
+      pressRef.current = null;
+    }
+  }, []);
+  useEffect(() => cancelPress, [cancelPress]);
+  const handleTouchStart = (event: ReactTouchEvent<HTMLDivElement>) => {
+    cancelPress();
+    if (event.touches.length !== 1) return;
+    const touch = event.touches[0];
+    pressRef.current = {
+      x: touch.clientX,
+      y: touch.clientY,
+      timer: window.setTimeout(() => {
+        pressRef.current = null;
+        onLongPress();
+      }, LONG_PRESS_MS),
+    };
+  };
+  const handleTouchMove = (event: ReactTouchEvent<HTMLDivElement>) => {
+    const press = pressRef.current;
+    const touch = event.touches[0];
+    if (press && touch && Math.hypot(touch.clientX - press.x, touch.clientY - press.y) > LONG_PRESS_SLOP_PX) {
+      cancelPress();
+    }
+  };
+
   return (
-    <div className={isActive ? 'h-full w-full' : 'hidden'}>
-      <Shell selectedProject={selectedProject} terminalTab={terminalTab} autoConnect isActive={isActive} />
+    <div
+      className={isActive ? 'h-full w-full' : 'hidden'}
+      onTouchStartCapture={handleTouchStart}
+      onTouchMoveCapture={handleTouchMove}
+      onTouchEndCapture={cancelPress}
+      onTouchCancelCapture={cancelPress}
+    >
+      <Shell
+        selectedProject={selectedProject}
+        terminalTab={terminalTab}
+        autoConnect
+        isActive={isActive}
+        onSelectionChange={handleSelection}
+      />
     </div>
   );
 }
@@ -33,6 +87,34 @@ function TabShell({ selectedProject, sessionId, tab, isActive }: TabShellProps) 
 export default function TerminalPanel({ panel, selectedProject, isMobile, isVisible }: TerminalPanelProps) {
   const { t } = useTranslation('chat');
   const { sessionId, tabs, activeTab } = panel;
+  const [selections, setSelections] = useState<Record<number, string>>({});
+  const [overlayTab, setOverlayTab] = useState<number | null>(null);
+
+  const handleSelectionChange = useCallback((tab: number, text: string) => {
+    setSelections((previous) => (previous[tab] === text ? previous : { ...previous, [tab]: text }));
+  }, []);
+
+  // The overlay and selections belong to the conversation's tabs.
+  useEffect(() => {
+    setSelections({});
+    setOverlayTab(null);
+  }, [sessionId]);
+
+  const activeSelection = activeTab !== null ? selections[activeTab] ?? '' : '';
+
+  const sendToChat = useCallback(
+    (text: string) => {
+      sendTextToChat(text);
+      setOverlayTab(null);
+      // On a phone the panel covers the chat: go back to it.
+      if (isMobile) panel.close();
+    },
+    [isMobile, panel],
+  );
+
+  const openOverlay = useCallback(() => {
+    if (activeTab !== null) setOverlayTab(activeTab);
+  }, [activeTab]);
 
   if (!panel.isOpen) {
     return null;
@@ -116,6 +198,27 @@ export default function TerminalPanel({ panel, selectedProject, isMobile, isVisi
           </button>
         </div>
 
+        <button
+          type="button"
+          onClick={openOverlay}
+          disabled={activeTab === null || !sessionId}
+          className="flex shrink-0 items-center gap-1 rounded px-1.5 py-1 text-xs text-gray-300 hover:bg-gray-700 disabled:opacity-40"
+          title={t('terminalPanel.selectTitle', { defaultValue: 'Show the terminal text to select from' })}
+        >
+          <TextSelect className="h-3.5 w-3.5" />
+          <span className="hidden sm:inline">{t('terminalPanel.select', { defaultValue: 'Select' })}</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => sendToChat(activeSelection)}
+          disabled={!activeSelection}
+          className="flex shrink-0 items-center gap-1 rounded px-1.5 py-1 text-xs text-gray-300 hover:bg-gray-700 disabled:opacity-40"
+          title={t('terminalPanel.toChatTitle', { defaultValue: 'Send the selected text to the chat (Shift+drag selects)' })}
+        >
+          <MessageSquarePlus className="h-3.5 w-3.5" />
+          <span className="hidden sm:inline">{t('terminalPanel.toChat', { defaultValue: 'To chat' })}</span>
+        </button>
+
         {!isMobile && (
           <button
             type="button"
@@ -162,8 +265,20 @@ export default function TerminalPanel({ panel, selectedProject, isMobile, isVisi
               sessionId={sessionId}
               tab={tab}
               isActive={isVisible && tab === activeTab}
+              onSelectionChange={handleSelectionChange}
+              onLongPress={openOverlay}
             />
           ))
+        )}
+
+        {sessionId && overlayTab !== null && (
+          <TerminalTextOverlay
+            key={`${sessionId}:${overlayTab}`}
+            sessionId={sessionId}
+            tab={overlayTab}
+            onSendToChat={sendToChat}
+            onClose={() => setOverlayTab(null)}
+          />
         )}
       </div>
     </div>

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import {
+  appendBlock,
   blocksInInput,
   countLines,
   expandPastedText,
@@ -51,4 +52,20 @@ test('ids keep counting up and storage parsing tolerates junk', () => {
   assert.equal(nextPastedTextId([{ id: 4, text: '' }, { id: 2, text: '' }]), 5);
   assert.deepEqual(parseStoredBlocks('not json'), []);
   assert.deepEqual(parseStoredBlocks('[{"id":1,"text":"x"},{"id":"no"}]'), [{ id: 1, text: 'x' }]);
+});
+
+test('appendBlock always adds a block, even a short one, at the end of the input', () => {
+  const first = appendBlock('', [], 'err');
+  assert.equal(first.input, '[Pasted text #1 +1 lines]');
+  assert.deepEqual(first.blocks, [{ id: 1, text: 'err' }]);
+
+  const second = appendBlock('see', [{ id: 1, text: 'a' }], 'x\ny');
+  assert.equal(second.input, 'see [Pasted text #2 +2 lines]');
+  assert.equal(second.blocks.length, 2);
+  assert.equal(expandPastedText(second.input, second.blocks), 'see x\ny');
+});
+
+test('appendBlock adds no extra space after whitespace', () => {
+  assert.equal(appendBlock('see\n', [], 'x').input, 'see\n[Pasted text #1 +1 lines]');
+  assert.equal(appendBlock('see ', [], 'x').input, 'see [Pasted text #1 +1 lines]');
 });

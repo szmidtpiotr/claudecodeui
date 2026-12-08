@@ -39,6 +39,8 @@ type ShellProps = {
   isPlainShell?: boolean;
   /** Set: a plain bash tab of the terminal panel beside the chat. */
   terminalTab?: TerminalTabRef | null;
+  /** Called with the terminal's selected text whenever the selection changes. */
+  onSelectionChange?: (text: string) => void;
   onProcessComplete?: ((exitCode: number) => void) | null;
   minimal?: boolean;
   autoConnect?: boolean;
@@ -51,6 +53,7 @@ export default function Shell({
   initialCommand = null,
   isPlainShell = false,
   terminalTab = null,
+  onSelectionChange,
   onProcessComplete = null,
   minimal = false,
   autoConnect = false,
@@ -167,6 +170,20 @@ export default function Shell({
         }
       : null;
   }, [attachImages, imageProjectId]);
+
+  // Selection in xterm (Shift+drag inside tmux) for the terminal panel's "To chat".
+  const onSelectionChangeRef = useRef(onSelectionChange);
+  onSelectionChangeRef.current = onSelectionChange;
+  useEffect(() => {
+    const term = terminalRef.current;
+    if (!isInitialized || !term) {
+      return undefined;
+    }
+    const subscription = term.onSelectionChange(() => {
+      onSelectionChangeRef.current?.(term.getSelection());
+    });
+    return () => subscription.dispose();
+  }, [isInitialized, terminalRef]);
 
   // Paste button: text or a screenshot. Where the browser refuses to hand over
   // the clipboard (plain HTTP, denied permission) a field to paste into opens.
