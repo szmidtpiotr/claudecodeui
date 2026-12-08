@@ -68,3 +68,20 @@ export const nextFreeTab = (tabs: number[]): number => {
  */
 export const initialPanelOpen = (prefs: TerminalPanelPrefs, isMobile: boolean): boolean =>
   !isMobile && prefs.open;
+
+/**
+ * Tabs added here ("+" or ▶) whose tmux session the server has not listed
+ * yet. Only these connect with `create: true`; once listed, the server's list
+ * owns them, so a tab closed on another device disappears at the next refresh.
+ */
+export const confirmFreshTabs = (freshTabs: number[], listed: number[]): number[] =>
+  freshTabs.filter((tab) => !listed.includes(tab));
+
+/** The tab to show after `removed` goes: the active one if it stays, else its neighbour. */
+export const tabAfterRemoval = (tabs: number[], removed: number, active: number | null): number | null => {
+  if (active !== removed) return active;
+  const index = tabs.indexOf(removed);
+  const remaining = tabs.filter((tab) => tab !== removed);
+  if (remaining.length === 0) return null;
+  return remaining[Math.min(Math.max(index, 0), remaining.length - 1)];
+};

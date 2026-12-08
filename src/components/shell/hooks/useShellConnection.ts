@@ -5,6 +5,9 @@ import type { Terminal } from '@xterm/xterm';
 
 import type { Project, ProjectSession } from '../../../types/app';
 import type { TerminalTabRef } from '../types/types';
+
+/** Close code the server uses when a terminal tab's process has ended. */
+export const TERMINAL_TAB_EXITED_CLOSE_CODE = 4001;
 import { TERMINAL_INIT_DELAY_MS } from '../constants/constants';
 import { readChatRunOptions } from '../utils/chatRunOptions';
 import { claimLink, openableLink, openInNewTab } from '../utils/openLink';
@@ -24,6 +27,8 @@ type UseShellConnectionOptions = {
   isPlainShellRef: MutableRefObject<boolean>;
   terminalTabRef?: MutableRefObject<TerminalTabRef | null | undefined>;
   onServerErrorRef?: MutableRefObject<((message: string) => void) | null>;
+  onTabExitedRef?: MutableRefObject<(() => void) | null>;
+  onTabSocketClosedRef?: MutableRefObject<(() => void) | null>;
   onProcessCompleteRef: MutableRefObject<((exitCode: number) => void) | null | undefined>;
   isInitialized: boolean;
   autoConnect: boolean;
@@ -62,6 +67,8 @@ export function useShellConnection({
   isPlainShellRef,
   terminalTabRef,
   onServerErrorRef,
+  onTabExitedRef,
+  onTabSocketClosedRef,
   onProcessCompleteRef,
   isInitialized,
   autoConnect,
@@ -78,6 +85,20 @@ export function useShellConnection({
   const [blockedLink, setBlockedLink] = useState('');
   const connectingRef = useRef(false);
   const suppressAutoConnectRef = useRef(false);
+  // A terminal tab may ask the server to create its tmux session only once;
+  // every later (re)connect must not bring back a tab that was closed.
+  const tabCreateUsedRef = useRef(false);
+  const tabExitedRef = useRef(false);
+
+  const handleTabExited = useCallback(() => {
+    if (tabExitedRef.current) {
+      return;
+    }
+    tabExitedRef.current = true;
+    // The tab is gone: no automatic reconnect.
+    suppressAutoConnectRef.current = true;
+    onTabExitedRef?.current?.();
+  }, [onTabExitedRef]);
 
   const handleProcessCompletion = useCallback(
     (output: string) => {
@@ -121,6 +142,11 @@ export function useShellConnection({
         return;
       }
 
+      if (message.type === 'terminal-tab-exited' && terminalTabRef?.current) {
+        handleTabExited();
+        return;
+      }
+
       // Only terminal-panel tabs report errors this way (bad tab, no tmux).
       if (message.type === 'error' && terminalTabRef?.current) {
         const text = typeof message.message === 'string' ? message.message : 'Terminal error';
@@ -160,7 +186,7 @@ export function useShellConnection({
         }
       }
     },
-    [handleProcessCompletion, onOutputRef, onServerErrorRef, setAuthUrl, terminalRef, terminalTabRef],
+    [handleProcessCompletion, handleTabExited, onOutputRef, onServerErrorRef, setAuthUrl, terminalRef, terminalTabRef],
   );
 
   const connectWebSocket = useCallback(
@@ -224,13 +250,15 @@ export function useShellConnection({
 
             const terminalTab = terminalTabRef?.current;
             if (terminalTab) {
+              const create = Boolean(terminalTab.create) && !tabCreateUsedRef.current;
+              tabCreateUsedRef.current = true;
               // A terminal-panel tab: plain bash in tmux, no CLI, no provider.
               sendSocketMessage(socket, {
                 type: 'init',
                 projectPath: currentProject.fullPath || currentProject.path || '',
                 cols: currentTerminal.cols,
                 rows: currentTerminal.rows,
-                terminalTab: { sessionId: terminalTab.sessionId, tab: terminalTab.tab },
+                terminalTab: { sessionId: terminalTab.sessionId, tab: terminalTab.tab, create },
               });
               return;
             }
@@ -259,9 +287,15 @@ export function useShellConnection({
           handleSocketMessage(rawPayload);
         };
 
-        socket.onclose = () => {
+        socket.onclose = (event) => {
           if (!isCurrent()) {
             return;
+          }
+          if (terminalTabRef?.current) {
+            if (event.code === TERMINAL_TAB_EXITED_CLOSE_CODE) {
+              handleTabExited();
+            }
+            onTabSocketClosedRef?.current?.();
           }
           wsRef.current = null;
           setIsConnected(false);
@@ -289,6 +323,8 @@ export function useShellConnection({
       fitAddonRef,
       fitIfVisible,
       handleSocketMessage,
+      handleTabExited,
+      onTabSocketClosedRef,
       initialCommandRef,
       isConnected,
       isConnecting,

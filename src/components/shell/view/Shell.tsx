@@ -43,6 +43,10 @@ type ShellProps = {
   onSelectionChange?: (text: string) => void;
   /** Error messages the server sends for a terminal-panel tab. */
   onServerError?: (message: string) => void;
+  /** A terminal-panel tab whose process ended: the panel drops it. */
+  onTabExited?: () => void;
+  /** A terminal-panel tab's connection closed (the panel re-reads its tab list). */
+  onTabSocketClosed?: () => void;
   onProcessComplete?: ((exitCode: number) => void) | null;
   minimal?: boolean;
   autoConnect?: boolean;
@@ -57,6 +61,8 @@ export default function Shell({
   terminalTab = null,
   onSelectionChange,
   onServerError,
+  onTabExited,
+  onTabSocketClosed,
   onProcessComplete = null,
   minimal = false,
   autoConnect = false,
@@ -104,6 +110,10 @@ export default function Shell({
   const onImageFilesRef = useRef<((files: File[]) => void) | null>(null);
   const onServerErrorRef = useRef<((message: string) => void) | null>(onServerError ?? null);
   onServerErrorRef.current = onServerError ?? null;
+  const onTabExitedRef = useRef<(() => void) | null>(onTabExited ?? null);
+  onTabExitedRef.current = onTabExited ?? null;
+  const onTabSocketClosedRef = useRef<(() => void) | null>(onTabSocketClosed ?? null);
+  onTabSocketClosedRef.current = onTabSocketClosed ?? null;
   const desktopFileInputRef = useRef<HTMLInputElement>(null);
 
   const {
@@ -131,6 +141,8 @@ export default function Shell({
     isPlainShell,
     terminalTab,
     onServerErrorRef,
+    onTabExitedRef,
+    onTabSocketClosedRef,
     minimal,
     autoConnect,
     isActive,

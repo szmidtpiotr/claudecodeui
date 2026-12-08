@@ -3,6 +3,8 @@ import test from 'node:test';
 
 import {
   PANEL_PREFS_KEY,
+  confirmFreshTabs,
+  tabAfterRemoval,
   initialPanelOpen,
   mergeTabs,
   nextFreeTab,
@@ -75,4 +77,18 @@ test('a phone never starts with the panel open (it would cover every conversatio
   assert.equal(initialPanelOpen({ open: true, width: 560 }, true), false);
   assert.equal(initialPanelOpen({ open: true, width: 560 }, false), true);
   assert.equal(initialPanelOpen({ open: false, width: 560 }, false), false);
+});
+
+test('a fresh tab stays local until the server lists it, then the server owns it', () => {
+  assert.deepEqual(confirmFreshTabs([3], [1, 2]), [3]);
+  assert.deepEqual(confirmFreshTabs([3], [1, 2, 3]), []);
+  assert.deepEqual(confirmFreshTabs([], [1]), []);
+});
+
+test('after a tab is removed the neighbour at the same place becomes active', () => {
+  assert.equal(tabAfterRemoval([1, 2, 3], 2, 2), 3);
+  assert.equal(tabAfterRemoval([1, 2, 3], 3, 3), 2);
+  assert.equal(tabAfterRemoval([1, 2, 3], 2, 1), 1);
+  assert.equal(tabAfterRemoval([1], 1, 1), null);
+  assert.equal(tabAfterRemoval([1, 2], 2, null), null);
 });

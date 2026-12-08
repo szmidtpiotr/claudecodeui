@@ -7,14 +7,19 @@ import type { Project, ProjectSession } from '../../../types/app';
 export type AuthCopyStatus = 'idle' | 'copied' | 'failed';
 
 /** A plain bash tab of the terminal panel beside the chat (tmux, per conversation). */
-export type TerminalTabRef = { sessionId: string; tab: number };
+export type TerminalTabRef = {
+  sessionId: string;
+  tab: number;
+  /** True only for a tab just added here ("+" or ▶): the server may create it. */
+  create?: boolean;
+};
 
 export type ShellTerminalTabInitMessage = {
   type: 'init';
   projectPath: string;
   cols: number;
   rows: number;
-  terminalTab: TerminalTabRef;
+  terminalTab: { sessionId: string; tab: number; create: boolean };
 };
 
 export type ShellInitMessage = {
@@ -78,6 +83,10 @@ export type UseShellRuntimeOptions = {
   terminalTab?: TerminalTabRef | null;
   /** Receives `{type:'error'}` messages of a terminal-panel tab. */
   onServerErrorRef?: MutableRefObject<((message: string) => void) | null>;
+  /** The tab's process ended (`terminal-tab-exited` or close code 4001). */
+  onTabExitedRef?: MutableRefObject<(() => void) | null>;
+  /** A terminal-panel tab's socket closed (for any reason). */
+  onTabSocketClosedRef?: MutableRefObject<(() => void) | null>;
   minimal: boolean;
   autoConnect: boolean;
   /** False while the terminal's tab is hidden (no fitting, no resize). */

@@ -26,14 +26,30 @@ type TabShellProps = {
   selectedProject: Project;
   sessionId: string;
   tab: number;
+  /** Just added here: the first connect may create the tmux session. */
+  create: boolean;
   isActive: boolean;
   onSelectionChange: (tab: number, text: string) => void;
   onLongPress: () => void;
   onError: (message: string) => void;
+  onExited: (tab: number) => void;
+  onSocketClosed: () => void;
 };
 
-function TabShell({ selectedProject, sessionId, tab, isActive, onSelectionChange, onLongPress, onError }: TabShellProps) {
-  const terminalTab = useMemo(() => ({ sessionId, tab }), [sessionId, tab]);
+function TabShell({
+  selectedProject,
+  sessionId,
+  tab,
+  create,
+  isActive,
+  onSelectionChange,
+  onLongPress,
+  onError,
+  onExited,
+  onSocketClosed,
+}: TabShellProps) {
+  const terminalTab = useMemo(() => ({ sessionId, tab, create }), [sessionId, tab, create]);
+  const handleExited = useCallback(() => onExited(tab), [onExited, tab]);
   // A hidden tab has no size to give tmux: it connects the first time it is shown.
   const [hasBeenActive, setHasBeenActive] = useState(isActive);
   useEffect(() => {
@@ -86,6 +102,8 @@ function TabShell({ selectedProject, sessionId, tab, isActive, onSelectionChange
         isActive={isActive}
         onSelectionChange={handleSelection}
         onServerError={onError}
+        onTabExited={handleExited}
+        onTabSocketClosed={onSocketClosed}
       />
     </div>
   );
@@ -118,6 +136,12 @@ export default function TerminalPanel({ panel, selectedProject, isMobile, isVisi
     },
     [isMobile, panel],
   );
+
+  // Any tab's connection closing may mean tabs changed elsewhere: re-read the list.
+  const { refreshTabs } = panel;
+  const refreshAfterClose = useCallback(() => {
+    void refreshTabs();
+  }, [refreshTabs]);
 
   const openOverlay = useCallback(() => {
     if (activeTab !== null) setOverlayTab(activeTab);
@@ -271,10 +295,13 @@ export default function TerminalPanel({ panel, selectedProject, isMobile, isVisi
               selectedProject={selectedProject}
               sessionId={sessionId}
               tab={tab}
+              create={panel.freshTabs.includes(tab)}
               isActive={isVisible && tab === activeTab}
               onSelectionChange={handleSelectionChange}
               onLongPress={openOverlay}
               onError={panel.setError}
+              onExited={panel.removeTab}
+              onSocketClosed={refreshAfterClose}
             />
           ))
         )}

@@ -11,10 +11,12 @@ import {
 import {
   MAX_TERMINAL_TAB,
   clampPanelWidth,
+  confirmFreshTabs,
   initialPanelOpen,
   mergeTabs,
   nextFreeTab,
   readPanelPrefs,
+  tabAfterRemoval,
   writePanelPrefs,
 } from '../utils/terminalPanelState';
 
@@ -66,6 +68,12 @@ export type TerminalPanelController = {
   setActiveTab: (tab: number) => void;
   addTab: () => Promise<number>;
   closeTab: (tab: number) => Promise<void>;
+  /** Tabs added here that the server has not listed yet: they connect with `create: true`. */
+  freshTabs: number[];
+  /** The tab's process ended (server said so): drop it without asking the server. */
+  removeTab: (tab: number) => void;
+  /** Re-reads the conversation's tabs from the server (other devices may have changed them). */
+  refreshTabs: () => Promise<number[] | null>;
   error: string | null;
   setError: (message: string | null) => void;
 };
@@ -101,6 +109,8 @@ export function useTerminalPanel(sessionId: string | null, isMobile = false): Te
   const tabs = mergeTabs(serverTabs, localTabs);
   const tabsRef = useRef(tabs);
   tabsRef.current = tabs;
+  const localTabsRef = useRef(localTabs);
+  localTabsRef.current = localTabs;
   const sessionIdRef = useRef(sessionId);
   sessionIdRef.current = sessionId;
   const activeTabRef = useRef(activeTab);
@@ -123,21 +133,33 @@ export function useTerminalPanel(sessionId: string | null, isMobile = false): Te
     setError(null);
   }, [sessionId]);
 
+  const refreshTabs = useCallback(async (): Promise<number[] | null> => {
+    const currentSession = sessionIdRef.current;
+    if (!currentSession) return null;
+    try {
+      const { tabs: listedTabs } = await listTabs(currentSession);
+      // The conversation changed meanwhile: this list is not its list.
+      if (sessionIdRef.current !== currentSession) return null;
+      const listed = listedTabs.map((item) => item.tab);
+      const fresh = confirmFreshTabs(localTabsRef.current, listed);
+      localTabsRef.current = fresh;
+      tabsRef.current = mergeTabs(listed, fresh);
+      setServerTabs(listed);
+      setLocalTabs(fresh);
+      return listed;
+    } catch (err) {
+      if (sessionIdRef.current === currentSession) {
+        setError(err instanceof Error ? err.message : String(err));
+      }
+      return null;
+    }
+  }, []);
+
+  // Every time the panel opens, the server's list is the truth (other devices).
   useEffect(() => {
-    if (!isOpen || !sessionId) return undefined;
-    let cancelled = false;
-    listTabs(sessionId)
-      .then(({ tabs: listed }) => {
-        if (cancelled) return;
-        setServerTabs(listed.map((item) => item.tab));
-      })
-      .catch((err: unknown) => {
-        if (!cancelled) setError(err instanceof Error ? err.message : String(err));
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [isOpen, sessionId]);
+    if (!isOpen || !sessionId) return;
+    void refreshTabs();
+  }, [isOpen, refreshTabs, sessionId]);
 
   // Keep a valid tab selected as the list changes.
   useEffect(() => {
@@ -168,29 +190,32 @@ export function useTerminalPanel(sessionId: string | null, isMobile = false): Te
       throw new Error('Too many terminal tabs');
     }
     tabsRef.current = mergeTabs(tabsRef.current, [tab]);
-    setLocalTabs((previous) => mergeTabs(previous, [tab]));
+    localTabsRef.current = mergeTabs(localTabsRef.current, [tab]);
+    setLocalTabs(localTabsRef.current);
     setActiveTabState(tab);
     setIsOpen(true);
     return tab;
   }, []);
 
+  const removeTab = useCallback((tab: number) => {
+    const before = tabsRef.current;
+    tabsRef.current = before.filter((item) => item !== tab);
+    localTabsRef.current = localTabsRef.current.filter((item) => item !== tab);
+    setServerTabs((previous) => previous.filter((item) => item !== tab));
+    setLocalTabs(localTabsRef.current);
+    setActiveTabState((previous) => tabAfterRemoval(before, tab, previous));
+  }, []);
+
   const closeTab = useCallback(async (tab: number) => {
     const currentSession = sessionIdRef.current;
-    const remaining = tabsRef.current.filter((item) => item !== tab);
-    setServerTabs((previous) => previous.filter((item) => item !== tab));
-    setLocalTabs((previous) => previous.filter((item) => item !== tab));
-    setActiveTabState((previous) => {
-      if (previous !== tab) return previous;
-      const index = tabsRef.current.indexOf(tab);
-      return remaining[Math.min(index, remaining.length - 1)] ?? null;
-    });
+    removeTab(tab);
     if (!currentSession) return;
     try {
       await closeTabRequest(currentSession, tab);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     }
-  }, []);
+  }, [removeTab]);
 
   // "▶" on a chat code block: open the panel, make sure a tab exists, type the
   // command into the active tab (never Enter), then focus that terminal.
@@ -207,12 +232,9 @@ export function useTerminalPanel(sessionId: string | null, isMobile = false): Te
         try {
           let known = tabsRef.current;
           if (known.length === 0) {
-            const { tabs: listed } = await listTabs(currentSession);
+            await refreshTabs();
             if (sessionIdRef.current !== currentSession) return;
-            const serverList = listed.map((item) => item.tab);
-            setServerTabs(serverList);
-            known = mergeTabs(serverList, tabsRef.current);
-            tabsRef.current = known;
+            known = tabsRef.current;
           }
           let target = activeTabRef.current !== null && known.includes(activeTabRef.current)
             ? activeTabRef.current
@@ -231,7 +253,7 @@ export function useTerminalPanel(sessionId: string | null, isMobile = false): Te
     };
     window.addEventListener(TERMINAL_INSERT_EVENT, handleInsert);
     return () => window.removeEventListener(TERMINAL_INSERT_EVENT, handleInsert);
-  }, [addTab]);
+  }, [addTab, refreshTabs]);
 
   const startResize = useCallback((event: ReactMouseEvent<HTMLElement>) => {
     event.preventDefault();
@@ -280,6 +302,9 @@ export function useTerminalPanel(sessionId: string | null, isMobile = false): Te
     setActiveTab,
     addTab,
     closeTab,
+    freshTabs: localTabs,
+    removeTab,
+    refreshTabs,
     error,
     setError,
   };
