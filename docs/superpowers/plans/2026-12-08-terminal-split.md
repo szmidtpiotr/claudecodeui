@@ -62,7 +62,7 @@
 - [ ] **Step 2:** `npx tsx --tsconfig server/tsconfig.json --test server/modules/websocket/tests/shell-terminal-tabs.service.test.ts` → FAIL (moduł nie istnieje).
 - [ ] **Step 3:** Zaimplementuj moduł. Wywołania tmux przez `execFileSync('tmux', ['-L', TMUX_SOCKET, …], { timeout: 2000 })` jak w `shell-tmux.service.ts`; wyeksportuj tam `TMUX_SOCKET`, jeśli nie jest eksportowany.
 - [ ] **Step 4:** Ten sam test → PASS; dodatkowo `npx tsx --tsconfig server/tsconfig.json --test server/modules/websocket/tests/shell-tmux.service.test.ts` → PASS.
-- [ ] **Step 5:** Commit `feat(terminal): tmux helpers for per-conversation terminal tabs (#<issue>)`.
+- [ ] **Step 5:** Commit `feat(terminal): tmux helpers for per-conversation terminal tabs (#29)`.
 
 ### Task 2: Tryb „zakładka terminala” w websocket shell
 
@@ -79,7 +79,7 @@
 - [ ] **Step 2:** Uruchom → FAIL.
 - [ ] **Step 3:** Dodaj `cleanEnv` w `shell-tmux.service.ts` i gałąź `terminalTab` w `init` (przed obecną logiką `isPlainShell`, z wczesnym wyjściem po `pty.spawn` i podpięciu tych samych obsług `input`/`resize`/`onData`, co istniejąca ścieżka tmux — wydziel wspólną część do funkcji zamiast kopiować). `ptySessionKey` unikalny per połączenie (jak dziś dla tmux).
 - [ ] **Step 4:** Test → PASS; ręcznie na instancji testowej (Task 8) potwierdzi się start basha.
-- [ ] **Step 5:** Commit `feat(terminal): websocket init mode for conversation terminal tabs (#<issue>)`.
+- [ ] **Step 5:** Commit `feat(terminal): websocket init mode for conversation terminal tabs (#29)`.
 
 ### Task 3: Trasy REST `/api/terminal-tabs`
 
@@ -98,7 +98,7 @@
 
 - [ ] **Step 1:** Zaimplementuj trasy (logika walidacji już przetestowana w Task 1).
 - [ ] **Step 2:** `npm run typecheck` → bez nowych błędów.
-- [ ] **Step 3:** Commit `feat(terminal): REST routes to list, read, type into and close terminal tabs (#<issue>)`.
+- [ ] **Step 3:** Commit `feat(terminal): REST routes to list, read, type into and close terminal tabs (#29)`.
 
 ### Task 4: Narzędzie agenta `read_terminal`
 
@@ -116,7 +116,7 @@
 - [ ] **Step 2:** Uruchom `npx tsx --tsconfig server/tsconfig.json --test server/modules/providers/tests/claude-derived-sessions-mcp.test.ts` → FAIL.
 - [ ] **Step 3:** Zaimplementuj handler `readTerminal(args)` i narzędzie.
 - [ ] **Step 4:** Test → PASS; `server/modules/providers/tests/derived-sessions-http.test.ts` → PASS (ścieżka CLI dostaje narzędzie automatycznie przez `buildDerivedSessionsTools`).
-- [ ] **Step 5:** Commit `feat(derived): read_terminal tool reads the conversation's terminal tabs (#<issue>)`.
+- [ ] **Step 5:** Commit `feat(derived): read_terminal tool reads the conversation's terminal tabs (#29)`.
 
 ### Task 5: Panel terminala z zakładkami (frontend)
 
@@ -139,7 +139,7 @@
 - [ ] **Step 2:** `npx tsx --test src/components/terminal-panel/utils/terminalPanelState.test.ts` → FAIL.
 - [ ] **Step 3:** Zaimplementuj pliki i podłącz w `MainContent`; przeciąganie krawędzi wzorem `useEditorSidebar` (`src/components/code-editor/hooks/useEditorSidebar.ts`). Gdy otwarty jest też edytor plików, oba panele stoją obok siebie, a czat zachowuje `min-w-[200px]`.
 - [ ] **Step 4:** Test → PASS; `npm run typecheck` → bez nowych błędów.
-- [ ] **Step 5:** Commit `feat(terminal): terminal panel beside the chat with tabs (#<issue>)`.
+- [ ] **Step 5:** Commit `feat(terminal): terminal panel beside the chat with tabs (#29)`.
 
 ### Task 6: Nakładka „Zaznacz” i „Do czatu”
 
@@ -160,7 +160,7 @@
 - [ ] **Step 2:** `npx tsx --test src/components/chat/utils/pastedText.test.ts` → FAIL.
 - [ ] **Step 3:** Zaimplementuj.
 - [ ] **Step 4:** Test → PASS; `npm run typecheck`.
-- [ ] **Step 5:** Commit `feat(terminal): select terminal text and send it to the chat as a block (#<issue>)`.
+- [ ] **Step 5:** Commit `feat(terminal): select terminal text and send it to the chat as a block (#29)`.
 
 ### Task 7: „▶ do terminala” przy blokach kodu
 
@@ -178,7 +178,7 @@
 - [ ] **Step 2:** `npx tsx --test src/components/chat/utils/runnableCommand.test.ts` → FAIL.
 - [ ] **Step 3:** Zaimplementuj.
 - [ ] **Step 4:** Test → PASS; `npm run typecheck`; `npm run lint` bez nowych błędów.
-- [ ] **Step 5:** Commit `feat(chat): run-in-terminal button for one-line shell commands (#<issue>)`.
+- [ ] **Step 5:** Commit `feat(chat): run-in-terminal button for one-line shell commands (#29)`.
 
 ### Task 8: Sprawdzenie na drugiej instancji
 
