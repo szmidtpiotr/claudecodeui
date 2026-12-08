@@ -31,6 +31,8 @@ type UseShellConnectionOptions = {
   clearTerminalScreen: () => void;
   setAuthUrl: (nextAuthUrl: string) => void;
   onOutputRef?: MutableRefObject<(() => void) | null>;
+  /** Fits xterm only when its container is visible; a hidden one keeps its last size. */
+  fitIfVisible?: () => boolean;
 };
 
 type UseShellConnectionResult = {
@@ -67,6 +69,7 @@ export function useShellConnection({
   clearTerminalScreen,
   setAuthUrl,
   onOutputRef,
+  fitIfVisible,
 }: UseShellConnectionOptions): UseShellConnectionResult {
   const [isConnected, setIsConnected] = useState(false);
   const [isConnecting, setIsConnecting] = useState(false);
@@ -213,7 +216,11 @@ export function useShellConnection({
               return;
             }
 
-            currentFitAddon.fit();
+            if (fitIfVisible) {
+              fitIfVisible();
+            } else {
+              currentFitAddon.fit();
+            }
 
             const terminalTab = terminalTabRef?.current;
             if (terminalTab) {
@@ -280,6 +287,7 @@ export function useShellConnection({
     [
       clearTerminalScreen,
       fitAddonRef,
+      fitIfVisible,
       handleSocketMessage,
       initialCommandRef,
       isConnected,

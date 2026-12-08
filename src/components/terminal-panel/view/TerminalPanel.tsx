@@ -34,6 +34,11 @@ type TabShellProps = {
 
 function TabShell({ selectedProject, sessionId, tab, isActive, onSelectionChange, onLongPress, onError }: TabShellProps) {
   const terminalTab = useMemo(() => ({ sessionId, tab }), [sessionId, tab]);
+  // A hidden tab has no size to give tmux: it connects the first time it is shown.
+  const [hasBeenActive, setHasBeenActive] = useState(isActive);
+  useEffect(() => {
+    if (isActive) setHasBeenActive(true);
+  }, [isActive]);
   const handleSelection = useCallback((text: string) => onSelectionChange(tab, text), [onSelectionChange, tab]);
 
   // Long press on a touch screen (xterm itself has no touch selection).
@@ -77,7 +82,7 @@ function TabShell({ selectedProject, sessionId, tab, isActive, onSelectionChange
       <Shell
         selectedProject={selectedProject}
         terminalTab={terminalTab}
-        autoConnect
+        autoConnect={hasBeenActive}
         isActive={isActive}
         onSelectionChange={handleSelection}
         onServerError={onError}

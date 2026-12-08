@@ -17,6 +17,7 @@ export function useShellRuntime({
   onServerErrorRef,
   minimal,
   autoConnect,
+  isActive = true,
   isRestarting,
   onProcessComplete,
   onOutputRef,
@@ -98,7 +99,7 @@ export function useShellRuntime({
     return copyTextToClipboard(url);
   }, []);
 
-  const { isInitialized, clearTerminalScreen, disposeTerminal } = useShellTerminal({
+  const { isInitialized, fitIfVisible, clearTerminalScreen, disposeTerminal } = useShellTerminal({
     terminalContainerRef,
     terminalRef,
     fitAddonRef,
@@ -113,6 +114,7 @@ export function useShellRuntime({
     closeSocket,
     inputTransformRef,
     onImageFilesRef,
+    isActive,
   });
 
   const {
@@ -142,6 +144,7 @@ export function useShellRuntime({
     clearTerminalScreen,
     setAuthUrl: setCurrentAuthUrl,
     onOutputRef,
+    fitIfVisible,
   });
 
   useEffect(() => {

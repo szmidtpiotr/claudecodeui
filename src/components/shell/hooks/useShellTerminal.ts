@@ -16,6 +16,7 @@ import {
 import { copyTextToClipboard } from '../../../utils/clipboard';
 import { isCodexLoginCommand } from '../utils/auth';
 import { sendSocketMessage } from '../utils/socket';
+import { canFitTerminal, isUsableTerminalSize } from '../utils/terminalSize';
 import { ensureXtermFocusStyles } from '../utils/terminalStyles';
 import { attachTouchScroll } from '../utils/touchScroll';
 import { attachImeDirectInput } from '../utils/imeDirectInput';
@@ -92,10 +93,16 @@ type UseShellTerminalOptions = {
   closeSocket: () => void;
   inputTransformRef?: MutableRefObject<((data: string) => string) | null>;
   onImageFilesRef?: MutableRefObject<((files: File[]) => void) | null>;
+  /** False while the terminal's tab is hidden: it is then never fitted or resized. */
+  isActive?: boolean;
 };
 
 type UseShellTerminalResult = {
   isInitialized: boolean;
+  /** Fits xterm to its container when visible and active; false when skipped. */
+  fitIfVisible: () => boolean;
+  /** Fits and tells the server the new size (only when visible and active). */
+  fitAndSendResize: () => void;
   clearTerminalScreen: () => void;
   disposeTerminal: () => void;
 };
@@ -115,8 +122,55 @@ export function useShellTerminal({
   closeSocket,
   inputTransformRef,
   onImageFilesRef,
+  isActive = true,
 }: UseShellTerminalOptions): UseShellTerminalResult {
   const [isInitialized, setIsInitialized] = useState(false);
+  const isActiveRef = useRef(isActive);
+  isActiveRef.current = isActive;
+
+  const fitIfVisible = useCallback((): boolean => {
+    const container = terminalContainerRef.current;
+    const fitAddon = fitAddonRef.current;
+    const size = container ? { width: container.clientWidth, height: container.clientHeight } : null;
+    if (!fitAddon || !terminalRef.current || !canFitTerminal(size, isActiveRef.current)) {
+      return false;
+    }
+    fitAddon.fit();
+    return true;
+  }, [fitAddonRef, terminalContainerRef, terminalRef]);
+
+  const sendCurrentSize = useCallback(() => {
+    const currentTerminal = terminalRef.current;
+    if (!currentTerminal || !isUsableTerminalSize(currentTerminal.cols, currentTerminal.rows)) {
+      return;
+    }
+    sendSocketMessage(wsRef.current, {
+      type: 'resize',
+      cols: currentTerminal.cols,
+      rows: currentTerminal.rows,
+    });
+  }, [terminalRef, wsRef]);
+
+  const fitAndSendResize = useCallback(() => {
+    if (fitIfVisible()) {
+      sendCurrentSize();
+    }
+  }, [fitIfVisible, sendCurrentSize]);
+  const fitAndSendResizeRef = useRef(fitAndSendResize);
+  fitAndSendResizeRef.current = fitAndSendResize;
+  const fitIfVisibleRef = useRef(fitIfVisible);
+  fitIfVisibleRef.current = fitIfVisible;
+  const sendCurrentSizeRef = useRef(sendCurrentSize);
+  sendCurrentSizeRef.current = sendCurrentSize;
+
+  // A tab that becomes visible again takes the size of its container.
+  useEffect(() => {
+    if (!isActive || !isInitialized) {
+      return undefined;
+    }
+    const frame = window.requestAnimationFrame(() => fitAndSendResizeRef.current());
+    return () => window.cancelAnimationFrame(frame);
+  }, [isActive, isInitialized]);
   const resizeTimeoutRef = useRef<number | null>(null);
   const selectedProjectKey = selectedProject?.fullPath || selectedProject?.path || '';
   const hasSelectedProject = Boolean(selectedProject);
@@ -258,15 +312,10 @@ export function useShellTerminal({
     // A terminal shared with another device has one size. Touching it, or
     // coming back to this tab, claims the size of this screen.
     const claimTerminalSize = () => {
-      const currentTerminal = terminalRef.current;
-      if (!currentTerminal || document.visibilityState !== 'visible') {
+      if (document.visibilityState !== 'visible' || !fitIfVisibleRef.current()) {
         return;
       }
-      sendSocketMessage(wsRef.current, {
-        type: 'resize',
-        cols: currentTerminal.cols,
-        rows: currentTerminal.rows,
-      });
+      sendCurrentSizeRef.current();
     };
     terminalContainer.addEventListener('pointerdown', claimTerminalSize, true);
     document.addEventListener('visibilitychange', claimTerminalSize);
@@ -334,20 +383,7 @@ export function useShellTerminal({
       return true;
     });
 
-    window.setTimeout(() => {
-      const currentFitAddon = fitAddonRef.current;
-      const currentTerminal = terminalRef.current;
-      if (!currentFitAddon || !currentTerminal) {
-        return;
-      }
-
-      currentFitAddon.fit();
-      sendSocketMessage(wsRef.current, {
-        type: 'resize',
-        cols: currentTerminal.cols,
-        rows: currentTerminal.rows,
-      });
-    }, TERMINAL_INIT_DELAY_MS);
+    window.setTimeout(() => fitAndSendResizeRef.current(), TERMINAL_INIT_DELAY_MS);
 
     setIsInitialized(true);
 
@@ -363,20 +399,7 @@ export function useShellTerminal({
         window.clearTimeout(resizeTimeoutRef.current);
       }
 
-      resizeTimeoutRef.current = window.setTimeout(() => {
-        const currentFitAddon = fitAddonRef.current;
-        const currentTerminal = terminalRef.current;
-        if (!currentFitAddon || !currentTerminal) {
-          return;
-        }
-
-        currentFitAddon.fit();
-        sendSocketMessage(wsRef.current, {
-          type: 'resize',
-          cols: currentTerminal.cols,
-          rows: currentTerminal.rows,
-        });
-      }, TERMINAL_RESIZE_DELAY_MS);
+      resizeTimeoutRef.current = window.setTimeout(() => fitAndSendResizeRef.current(), TERMINAL_RESIZE_DELAY_MS);
     });
 
     resizeObserver.observe(terminalContainerRef.current);
@@ -423,6 +446,8 @@ export function useShellTerminal({
 
   return {
     isInitialized,
+    fitIfVisible,
+    fitAndSendResize,
     clearTerminalScreen,
     disposeTerminal,
   };

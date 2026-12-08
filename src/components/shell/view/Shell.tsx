@@ -133,6 +133,7 @@ export default function Shell({
     onServerErrorRef,
     minimal,
     autoConnect,
+    isActive,
     isRestarting,
     onProcessComplete,
     onOutputRef,

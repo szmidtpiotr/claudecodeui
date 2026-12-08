@@ -80,6 +80,8 @@ export type UseShellRuntimeOptions = {
   onServerErrorRef?: MutableRefObject<((message: string) => void) | null>;
   minimal: boolean;
   autoConnect: boolean;
+  /** False while the terminal's tab is hidden (no fitting, no resize). */
+  isActive?: boolean;
   isRestarting: boolean;
   onProcessComplete?: ((exitCode: number) => void) | null;
   onOutputRef?: MutableRefObject<(() => void) | null>;
