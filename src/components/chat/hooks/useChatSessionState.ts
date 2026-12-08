@@ -21,7 +21,6 @@ interface UseChatSessionStateArgs {
   selectedSession: ProjectSession | null;
   ws: WebSocket | null;
   sendMessage: (message: unknown) => void;
-  autoScrollToBottom?: boolean;
   externalMessageUpdate?: number;
   newSessionTrigger?: number;
   processingSessions?: Set<string>;
@@ -96,7 +95,6 @@ export function useChatSessionState({
   selectedSession,
   ws,
   sendMessage,
-  autoScrollToBottom,
   externalMessageUpdate,
   newSessionTrigger,
   processingSessions,
@@ -111,7 +109,7 @@ export function useChatSessionState({
   const [hasMoreMessages, setHasMoreMessages] = useState(false);
   const [totalMessages, setTotalMessages] = useState(0);
   const [canAbortSession, setCanAbortSession] = useState(false);
-  const [isUserScrolledUp, setIsUserScrolledUp] = useState(false);
+  const [isUserScrolledUp, setIsUserScrolledUpState] = useState(false);
   const [tokenBudget, setTokenBudget] = useState<Record<string, unknown> | null>(null);
   const [visibleMessageCount, setVisibleMessageCount] = useState(INITIAL_VISIBLE_MESSAGES);
   const [claudeStatus, setClaudeStatus] = useState<{ text: string; tokens: number; can_interrupt: boolean } | null>(null);
@@ -122,7 +120,6 @@ export function useChatSessionState({
   const [viewHiddenCount, setViewHiddenCount] = useState(0);
 
   const scrollContainerRef = useRef<HTMLDivElement>(null);
-  const autoScrollToBottomRef = useRef(autoScrollToBottom);
   const [searchTarget, setSearchTarget] = useState<{ timestamp?: string; uuid?: string; snippet?: string } | null>(null);
   const searchScrollActiveRef = useRef(false);
   const isLoadingSessionRef = useRef(false);
@@ -132,8 +129,13 @@ export function useChatSessionState({
   const pendingScrollRestoreRef = useRef<ScrollRestoreState | null>(null);
   const pendingInitialScrollRef = useRef(true);
   const messagesOffsetRef = useRef(0);
-  const scrollPositionRef = useRef({ height: 0, top: 0 });
+  // Sticky-bottom scrolling: the view follows new output while the reader is at
+  // the bottom. Any move up by the reader detaches it and the view stays put;
+  // returning to the bottom (or the arrow button) re-attaches it.
   const isUserScrolledUpRef = useRef(false);
+  const lastScrollTopRef = useRef(0);
+  const touchStartYRef = useRef<number | null>(null);
+  const followFrameRef = useRef<number | null>(null);
   const loadAllFinishedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const loadAllOverlayTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastLoadedSessionKeyRef = useRef<string | null>(null);
@@ -299,26 +301,33 @@ export function useChatSessionState({
     }
   }, [activeSessionId, sessionStore]);
 
+  const setIsUserScrolledUp = useCallback((scrolledUp: boolean) => {
+    isUserScrolledUpRef.current = scrolledUp;
+    setIsUserScrolledUpState(scrolledUp);
+  }, []);
+
   const scrollToBottom = useCallback(() => {
     const container = scrollContainerRef.current;
     if (!container) return;
     container.scrollTop = container.scrollHeight;
+    lastScrollTopRef.current = container.scrollTop;
   }, []);
 
   const scrollToBottomAndReset = useCallback(() => {
+    setIsUserScrolledUp(false);
     scrollToBottom();
     if (allMessagesLoaded) {
       setVisibleMessageCount(INITIAL_VISIBLE_MESSAGES);
       setAllMessagesLoaded(false);
       allMessagesLoadedRef.current = false;
     }
-  }, [allMessagesLoaded, scrollToBottom]);
+  }, [allMessagesLoaded, scrollToBottom, setIsUserScrolledUp]);
 
   const isNearBottom = useCallback(() => {
     const container = scrollContainerRef.current;
     if (!container) return false;
     const { scrollTop, scrollHeight, clientHeight } = container;
-    return scrollHeight - scrollTop - clientHeight < 50;
+    return scrollHeight - scrollTop - clientHeight < 24;
   }, []);
 
   const loadOlderMessages = useCallback(
@@ -360,16 +369,16 @@ export function useChatSessionState({
     const container = scrollContainerRef.current;
     if (!container) return;
 
-    const nearBottom = isNearBottom();
-    const scrolledUp = !nearBottom;
-    setIsUserScrolledUp(scrolledUp);
-    isUserScrolledUpRef.current = scrolledUp;
-
-    // Track scroll position here (user-initiated) so the scroll-anchor logic
-    // below uses the position from an actual scroll event, not a random render.
-    if (!autoScrollToBottomRef.current) {
-      scrollPositionRef.current = { height: container.scrollHeight, top: container.scrollTop };
+    // Reaching the bottom re-attaches; moving up detaches. Content growing below
+    // the viewport does not fire scroll events, so a detached reader is never
+    // moved by new output.
+    const currentTop = container.scrollTop;
+    if (isNearBottom()) {
+      if (isUserScrolledUpRef.current) setIsUserScrolledUp(false);
+    } else if (currentTop < lastScrollTopRef.current - 2) {
+      if (!isUserScrolledUpRef.current) setIsUserScrolledUp(true);
     }
+    lastScrollTopRef.current = currentTop;
 
     if (!allMessagesLoadedRef.current) {
       const scrolledNearTop = container.scrollTop < 100;
@@ -381,7 +390,7 @@ export function useChatSessionState({
       const didLoad = await loadOlderMessages(container);
       if (didLoad) topLoadLockRef.current = true;
     }
-  }, [isNearBottom, loadOlderMessages]);
+  }, [isNearBottom, loadOlderMessages, setIsUserScrolledUp]);
 
   useLayoutEffect(() => {
     if (!pendingScrollRestoreRef.current || !scrollContainerRef.current) return;
@@ -389,6 +398,7 @@ export function useChatSessionState({
     const container = scrollContainerRef.current;
     const newScrollHeight = container.scrollHeight;
     container.scrollTop = top + Math.max(newScrollHeight - height, 0);
+    lastScrollTopRef.current = container.scrollTop;
     pendingScrollRestoreRef.current = null;
   }, [chatMessages.length]);
 
@@ -400,6 +410,7 @@ export function useChatSessionState({
     }
     topLoadLockRef.current = false;
     pendingScrollRestoreRef.current = null;
+    lastScrollTopRef.current = 0;
     setIsUserScrolledUp(false);
   }, [selectedProject?.projectId, selectedSession?.id]);
 
@@ -531,9 +542,9 @@ export function useChatSessionState({
           projectPath: selectedProject.fullPath || selectedProject.path || '',
         });
 
-        if (Boolean(autoScrollToBottom) && isNearBottom()) {
-          setTimeout(() => scrollToBottom(), 200);
-        }
+        setTimeout(() => {
+          if (!isUserScrolledUpRef.current) scrollToBottom();
+        }, 200);
       } catch (error) {
         console.error('Error reloading messages from external update:', error);
       }
@@ -541,9 +552,7 @@ export function useChatSessionState({
 
     reloadExternalMessages();
   }, [
-    autoScrollToBottom,
     externalMessageUpdate,
-    isNearBottom,
     scrollToBottom,
     selectedProject,
     selectedSession,
@@ -629,6 +638,7 @@ export function useChatSessionState({
         }
 
         if (targetElement) {
+          setIsUserScrolledUp(true);
           targetElement.scrollIntoView({ block: 'center', behavior: 'smooth' });
           targetElement.classList.add('search-highlight-flash');
           setTimeout(() => targetElement?.classList.remove('search-highlight-flash'), 4000);
@@ -645,7 +655,7 @@ export function useChatSessionState({
 
     scrollToTarget();
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [chatMessages.length, isLoadingSessionMessages, searchTarget]);
+  }, [chatMessages.length, isLoadingSessionMessages, searchTarget, setIsUserScrolledUp]);
 
   // Initial token usage fetch for providers with file-backed usage data.
   useEffect(() => {
@@ -682,41 +692,91 @@ export function useChatSessionState({
     return chatMessages.slice(-visibleMessageCount);
   }, [chatMessages, visibleMessageCount]);
 
-  // Keep autoScrollToBottomRef in sync so handleScroll can read it without a stale closure.
+  // Follow the bottom while attached. A MutationObserver catches every kind of
+  // growth (new messages, streamed text, expanded tools); image loads are caught
+  // separately because they change height without a DOM mutation.
+  const followBottom = useCallback(() => {
+    if (followFrameRef.current !== null) return;
+    followFrameRef.current = requestAnimationFrame(() => {
+      followFrameRef.current = null;
+      if (isUserScrolledUpRef.current) return;
+      if (searchScrollActiveRef.current || pendingScrollRestoreRef.current || isLoadingMoreRef.current) return;
+      scrollToBottom();
+    });
+  }, [scrollToBottom]);
+
+  // The container mounts later than this hook when the chat first renders
+  // without a project, so check after every render and attach once it exists.
+  const observedContainerRef = useRef<{ el: HTMLElement; detach: () => void } | null>(null);
   useEffect(() => {
-    autoScrollToBottomRef.current = autoScrollToBottom ?? true;
-  }, [autoScrollToBottom]);
-
-  useEffect(() => {
-    if (!scrollContainerRef.current || chatMessages.length === 0) return;
-    if (isLoadingMoreRef.current || isLoadingMoreMessages || pendingScrollRestoreRef.current) return;
-    if (searchScrollActiveRef.current) return;
-
-    if (autoScrollToBottom) {
-      if (!isUserScrolledUp) setTimeout(() => scrollToBottom(), 50);
-      return;
-    }
-
-    // Scroll-anchor: when auto-scroll is OFF and user HAS scrolled up, adjust
-    // scrollTop to keep the viewport anchored at the same content position as
-    // new messages arrive below. Only use positions captured from real scroll
-    // events (handleScroll) to avoid random jumps from unrelated re-renders.
-    if (!isUserScrolledUpRef.current) return;
-
     const container = scrollContainerRef.current;
-    const prevHeight = scrollPositionRef.current.height;
-    const prevTop = scrollPositionRef.current.top;
-    const newHeight = container.scrollHeight;
-    const heightDiff = newHeight - prevHeight;
-    // Only jump if: (1) content grew, (2) user saved a real position, (3) user is far from bottom (> 150px).
-    // This prevents micro-jumps when near bottom and messages stream in.
-    const distanceFromBottom = container.scrollHeight - container.scrollTop - container.clientHeight;
-    if (heightDiff > 0 && prevTop > 0 && distanceFromBottom > 150) {
-      const nextTop = prevTop + heightDiff;
-      container.scrollTop = nextTop;
-      scrollPositionRef.current = { height: newHeight, top: nextTop };
+    if (observedContainerRef.current?.el === container) return;
+    observedContainerRef.current?.detach();
+    observedContainerRef.current = null;
+    if (!container) return;
+    const observer = new MutationObserver(followBottom);
+    observer.observe(container, { childList: true, subtree: true, characterData: true });
+    const onLoad = () => followBottom();
+    container.addEventListener('load', onLoad, true);
+    observedContainerRef.current = {
+      el: container,
+      detach: () => {
+        observer.disconnect();
+        container.removeEventListener('load', onLoad, true);
+      },
+    };
+  });
+
+  useEffect(() => () => {
+    observedContainerRef.current?.detach();
+    observedContainerRef.current = null;
+    if (followFrameRef.current !== null) cancelAnimationFrame(followFrameRef.current);
+  }, []);
+
+  useLayoutEffect(() => {
+    if (chatMessages.length === 0) return;
+    followBottom();
+  }, [chatMessages.length, followBottom]);
+
+  // Wheel and touch reveal the reader's intent before the scroll event lands,
+  // so detach immediately and no pending follow can pull the view back down.
+  // True when the gesture lands in an inner block (code, tool output) that can
+  // still scroll up itself, so the chat pane will not move.
+  const innerBlockScrollsUp = useCallback((target: EventTarget | null) => {
+    const container = scrollContainerRef.current;
+    let el = target instanceof Element ? target : null;
+    while (el && el !== container) {
+      if (el instanceof HTMLElement && el.scrollTop > 0 && el.scrollHeight > el.clientHeight) {
+        const overflowY = getComputedStyle(el).overflowY;
+        if (overflowY === 'auto' || overflowY === 'scroll') return true;
+      }
+      el = el.parentElement;
     }
-  }, [autoScrollToBottom, chatMessages.length, isLoadingMoreMessages, isUserScrolledUp, scrollToBottom]);
+    return false;
+  }, []);
+
+  const detachForGesture = useCallback((target: EventTarget | null) => {
+    if (isUserScrolledUpRef.current) return;
+    const container = scrollContainerRef.current;
+    if (!container || container.scrollHeight <= container.clientHeight) return;
+    if (innerBlockScrollsUp(target)) return;
+    setIsUserScrolledUp(true);
+  }, [innerBlockScrollsUp, setIsUserScrolledUp]);
+
+  const handleWheel = useCallback((event: { deltaY: number; target: EventTarget | null }) => {
+    if (event.deltaY < 0) detachForGesture(event.target);
+  }, [detachForGesture]);
+
+  const handleTouchStart = useCallback((event: { touches: ArrayLike<{ clientY: number }> }) => {
+    touchStartYRef.current = event.touches[0]?.clientY ?? null;
+  }, []);
+
+  const handleTouchMove = useCallback((event: { touches: ArrayLike<{ clientY: number }>; target: EventTarget | null }) => {
+    const startY = touchStartYRef.current;
+    const y = event.touches[0]?.clientY;
+    // Finger moving down = content scrolling up.
+    if (startY !== null && y !== undefined && y - startY > 10) detachForGesture(event.target);
+  }, [detachForGesture]);
 
   useEffect(() => {
     const container = scrollContainerRef.current;
@@ -847,5 +907,8 @@ export function useChatSessionState({
     scrollToBottomAndReset,
     isNearBottom,
     handleScroll,
+    handleWheel,
+    handleTouchStart,
+    handleTouchMove,
   };
 }

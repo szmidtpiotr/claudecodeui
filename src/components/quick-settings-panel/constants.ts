@@ -1,6 +1,5 @@
 import {
   AlertCircle,
-  ArrowDown,
   Brain,
   ChevronDown,
   Eye,
@@ -60,11 +59,6 @@ export const TOOL_DISPLAY_TOGGLES: PreferenceToggleItem[] = [
 ];
 
 export const VIEW_OPTION_TOGGLES: PreferenceToggleItem[] = [
-  {
-    key: 'autoScrollToBottom',
-    labelKey: 'quickSettings.autoScrollToBottom',
-    icon: ArrowDown,
-  },
   {
     key: 'showImageThumbnails',
     labelKey: 'quickSettings.showImageThumbnails',
