@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 
-import { TMUX_SOCKET, hasTmuxSession } from '@/modules/websocket/services/shell-tmux.service.js';
+import { TMUX_SOCKET, hasTmuxSession, literalKeysAsHex } from '@/modules/websocket/services/shell-tmux.service.js';
 
 /**
  * Terminal tabs beside the chat: plain login shells, each in its own tmux
@@ -258,7 +258,7 @@ export function insertIntoTerminalTab(sessionId: string, tab: number, text: stri
       // Scrolled back in the history: copy mode would swallow the keys.
       tmux(['send-keys', '-t', `=${name}:`, '-X', 'cancel']);
     }
-    tmux(['send-keys', '-t', `=${name}:`, '-l', '--', text]);
+    tmux(['send-keys', '-t', `=${name}:`, ...literalKeysAsHex(text)]);
     return 'ok';
   } catch {
     return 'missing';
