@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import {
+  TMUX_CONFIG,
   isIdleEmptyPrompt,
   literalKeysAsHex,
   isMouseReport,
@@ -118,4 +119,9 @@ test('text for send-keys goes as hex bytes, so a trailing ; or \\; survives tmux
   assert.deepEqual(literalKeysAsHex('a;'), ['-H', '61', '3b']);
   assert.deepEqual(literalKeysAsHex('{} \\;'), ['-H', '7b', '7d', '20', '5c', '3b']);
   assert.deepEqual(literalKeysAsHex('ł'), ['-H', 'c5', '82']);
+});
+
+test('right-click in a pane does not open the tmux menu, which ate the start of a browser paste', () => {
+  assert.match(TMUX_CONFIG, /^bind -n MouseDown3Pane if -F -t = '#\{mouse_any_flag\}' 'send-keys -M'$/m);
+  assert.match(TMUX_CONFIG, /^unbind -n M-MouseDown3Pane$/m);
 });

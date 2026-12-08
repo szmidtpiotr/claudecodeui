@@ -29,7 +29,7 @@ export const TMUX_CONFIG_PATH = path.join(os.homedir(), '.config', 'claudecodeui
 // prefix None: Ctrl+B must reach the CLI (Claude Code uses it), and the web
 // terminal has no use for tmux key bindings. Mouse stays on so wheel/touch
 // scrolling walks the tmux history.
-const TMUX_CONFIG = `# Written by claudecodeui on every start - edits are overwritten.
+export const TMUX_CONFIG = `# Written by claudecodeui on every start - edits are overwritten.
 set -g prefix None
 set -g prefix2 None
 set -g status off
@@ -44,6 +44,11 @@ set -s extended-keys on
 set -g focus-events on
 set -s exit-empty off
 set -g window-size latest
+# Right-click belongs to the browser (its menu pastes). tmux's own pane menu
+# opened on top and swallowed the first keys of that paste; programs that ask
+# for the mouse still get the click.
+bind -n MouseDown3Pane if -F -t = '#{mouse_any_flag}' 'send-keys -M'
+unbind -n M-MouseDown3Pane
 `;
 
 let tmuxAvailable: boolean | null = null;

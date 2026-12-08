@@ -130,6 +130,12 @@ test('reads the pane state and tells a waiting shell from a busy program', () =>
   for (const shell of ['sh', 'zsh', 'dash', 'fish']) {
     assert.equal(parsePaneState(`0 0 ${shell}`)?.busy, false);
   }
+  // A remote shell over ssh/mosh is a prompt too; a full-screen program there
+  // still shows up as the alternate screen.
+  for (const remote of ['ssh', 'mosh-client']) {
+    assert.equal(parsePaneState(`0 0 ${remote}`)?.busy, false);
+    assert.equal(parsePaneState(`0 1 ${remote}`)?.busy, true);
+  }
   assert.equal(parsePaneState('0 1 bash')?.busy, true); // full-screen program on the alternate screen
   assert.equal(parsePaneState('0 0 python3')?.busy, true);
   assert.equal(parsePaneState('0 0 vim')?.busy, true);

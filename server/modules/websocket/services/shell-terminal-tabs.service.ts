@@ -272,7 +272,9 @@ export function isInsertableText(text: unknown): text is string {
     && !INSERT_FORBIDDEN_CHARACTERS.test(text);
 }
 
-const SHELL_COMMANDS = new Set(['bash', 'sh', 'zsh', 'dash', 'fish']);
+// ssh/mosh: the user logged in to another machine and is at its prompt
+// (a full-screen program there still sets the alternate screen).
+const SHELL_COMMANDS = new Set(['bash', 'sh', 'zsh', 'dash', 'fish', 'ssh', 'mosh-client']);
 
 /**
  * Parses `display -p '#{pane_in_mode} #{alternate_on} #{pane_current_command}'`.
