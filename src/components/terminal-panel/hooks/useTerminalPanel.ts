@@ -16,6 +16,7 @@ import {
   mergeTabs,
   nextFreeTab,
   readPanelPrefs,
+  shouldRetryInsert,
   tabAfterRemoval,
   writePanelPrefs,
 } from '../utils/terminalPanelState';
@@ -32,21 +33,25 @@ const MIN_CHAT_WIDTH = 200;
 
 // A new tab's tmux session appears only once its terminal has connected.
 const INSERT_RETRY_MS = 300;
-const INSERT_TIMEOUT_MS = 5000;
 
 const delay = (ms: number) => new Promise<void>((resolve) => {
   window.setTimeout(resolve, ms);
 });
 
-/** Types into a tab, waiting while the server says the tab does not exist yet (404). */
+/**
+ * Types into a tab, waiting while the server says the tab does not exist yet
+ * (404). Any other refusal (409: a program is running there) is thrown at
+ * once; its message ends up in the panel's error bar.
+ */
 async function insertWhenReady(sessionId: string, tab: number, text: string): Promise<void> {
-  const deadline = Date.now() + INSERT_TIMEOUT_MS;
+  const started = Date.now();
   for (;;) {
     try {
       await insertIntoTab(sessionId, tab, text);
       return;
     } catch (err) {
-      if (!(err instanceof TerminalTabsError) || err.status !== 404 || Date.now() >= deadline) {
+      const status = err instanceof TerminalTabsError ? err.status : undefined;
+      if (!shouldRetryInsert(status, Date.now() - started)) {
         throw err;
       }
     }

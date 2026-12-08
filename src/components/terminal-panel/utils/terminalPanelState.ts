@@ -95,3 +95,13 @@ export const pruneSelections = (
   if (kept.length === Object.keys(selections).length) return selections;
   return Object.fromEntries(kept) as Record<number, string>;
 };
+
+/** How long ▶ waits for a new tab's tmux session to appear. */
+export const INSERT_TIMEOUT_MS = 5000;
+
+/**
+ * Only 404 (the tab's tmux session does not exist yet) is worth waiting for.
+ * 409 means a program is running in the tab: its message goes to the user.
+ */
+export const shouldRetryInsert = (status: number | undefined, elapsedMs: number): boolean =>
+  status === 404 && elapsedMs < INSERT_TIMEOUT_MS;

@@ -5,6 +5,7 @@ import {
   PANEL_PREFS_KEY,
   confirmFreshTabs,
   pruneSelections,
+  shouldRetryInsert,
   tabAfterRemoval,
   initialPanelOpen,
   mergeTabs,
@@ -98,4 +99,14 @@ test('the stored "To chat" selection of a removed tab is forgotten', () => {
   assert.deepEqual(pruneSelections({ 1: 'a', 2: 'b' }, [1]), { 1: 'a' });
   const same = { 1: 'a' };
   assert.equal(pruneSelections(same, [1, 2]), same);
+});
+
+test('typing into a tab is retried only while the tab does not exist yet (404)', () => {
+  assert.equal(shouldRetryInsert(404, 1000), true);
+  assert.equal(shouldRetryInsert(404, 5000), false);
+  // 409: a program is running in the tab; its message is shown, not retried.
+  assert.equal(shouldRetryInsert(409, 0), false);
+  assert.equal(shouldRetryInsert(400, 0), false);
+  assert.equal(shouldRetryInsert(500, 0), false);
+  assert.equal(shouldRetryInsert(undefined, 0), false);
 });
