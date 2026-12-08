@@ -104,6 +104,7 @@ import usageRoutes from './routes/usage.js';
 import notesRoutes from './routes/notes.js';
 import azureConfigRoutes from './routes/azure-config.js'; // Azure credentials for Codex/OpenCode integration
 import voiceRoutes from './routes/voice.js';
+import terminalTabsRoutes from './routes/terminal-tabs.js';
 import { startEnabledPluginServers, stopAllPlugins, getPluginPort } from './utils/plugin-process-manager.js';
 import { initializeDatabase, projectsDb, sessionsDb } from './modules/database/index.js';
 import { configureWebPush } from './services/vapid-keys.js';
@@ -276,6 +277,9 @@ app.use('/api/azure', authenticateToken, parseAuthenticatedBody, azureConfigRout
 
 // Voice Service Proxy Routes (protected)
 app.use('/api/voice', authenticateToken, parseAuthenticatedBody, voiceRoutes);
+
+// Terminal tabs beside the chat: list, read, type into (no Enter), close
+app.use('/api/terminal-tabs', authenticateToken, parseAuthenticatedBody, terminalTabsRoutes);
 
 // Serve public files (like api-docs.html)
 app.use(express.static(path.join(APP_ROOT, 'public')));
