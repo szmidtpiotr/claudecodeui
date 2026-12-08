@@ -3,6 +3,7 @@ import test from 'node:test';
 
 import {
   PANEL_PREFS_KEY,
+  initialPanelOpen,
   mergeTabs,
   nextFreeTab,
   readPanelPrefs,
@@ -68,4 +69,10 @@ test('nextFreeTab picks the smallest unused number from 1', () => {
   assert.equal(nextFreeTab([1, 2, 4]), 3);
   assert.equal(nextFreeTab([]), 1);
   assert.equal(nextFreeTab([2, 3]), 1);
+});
+
+test('a phone never starts with the panel open (it would cover every conversation)', () => {
+  assert.equal(initialPanelOpen({ open: true, width: 560 }, true), false);
+  assert.equal(initialPanelOpen({ open: true, width: 560 }, false), true);
+  assert.equal(initialPanelOpen({ open: false, width: 560 }, false), false);
 });

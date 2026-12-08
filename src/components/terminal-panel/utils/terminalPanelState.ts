@@ -61,3 +61,10 @@ export const nextFreeTab = (tabs: number[]): number => {
   while (used.has(candidate)) candidate += 1;
   return candidate;
 };
+
+/**
+ * On a phone the panel covers the chat, so a remembered "open" would open
+ * every conversation on the terminal: phones always start with it closed.
+ */
+export const initialPanelOpen = (prefs: TerminalPanelPrefs, isMobile: boolean): boolean =>
+  !isMobile && prefs.open;

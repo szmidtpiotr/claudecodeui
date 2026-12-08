@@ -11,6 +11,7 @@ import {
 import {
   MAX_TERMINAL_TAB,
   clampPanelWidth,
+  initialPanelOpen,
   mergeTabs,
   nextFreeTab,
   readPanelPrefs,
@@ -86,9 +87,9 @@ function focusActiveTerminal(panel: HTMLElement | null): void {
  * panel or switching conversation only detaches from them, the "×" of a tab
  * is the one thing that ends one.
  */
-export function useTerminalPanel(sessionId: string | null): TerminalPanelController {
+export function useTerminalPanel(sessionId: string | null, isMobile = false): TerminalPanelController {
   const [prefs] = useState(readPanelPrefs);
-  const [isOpen, setIsOpen] = useState(prefs.open);
+  const [isOpen, setIsOpen] = useState(() => initialPanelOpen(prefs, isMobile));
   const [width, setWidth] = useState(prefs.width);
   const [serverTabs, setServerTabs] = useState<number[]>([]);
   const [localTabs, setLocalTabs] = useState<number[]>([]);
@@ -106,11 +107,16 @@ export function useTerminalPanel(sessionId: string | null): TerminalPanelControl
   activeTabRef.current = activeTab;
 
   useEffect(() => {
-    writePanelPrefs({ open: isOpen, width });
-  }, [isOpen, width]);
+    // A phone's open/closed state is not remembered (see initialPanelOpen).
+    writePanelPrefs({ open: isMobile ? readPanelPrefs().open : isOpen, width });
+  }, [isMobile, isOpen, width]);
 
-  // Another conversation has its own tabs.
+  const isMobileRef = useRef(isMobile);
+  isMobileRef.current = isMobile;
+
+  // Another conversation has its own tabs; on a phone it opens on the chat.
   useEffect(() => {
+    if (isMobileRef.current) setIsOpen(false);
     setServerTabs([]);
     setLocalTabs([]);
     setActiveTabState(null);

@@ -70,7 +70,7 @@ function MainContent({
 
   // Terminal tabs belong to a conversation, so a new chat (no id yet) has none.
   const terminalSessionId = selectedSession?.id ?? null;
-  const terminalPanel = useTerminalPanel(terminalSessionId);
+  const terminalPanel = useTerminalPanel(terminalSessionId, isMobile);
   const showTerminalPanel = terminalPanel.isOpen && activeTab === 'chat';
   // A phone has no room for both: the panel takes the chat's place.
   const terminalCoversChat = isMobile && showTerminalPanel;
