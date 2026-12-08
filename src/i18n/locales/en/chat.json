@@ -2,7 +2,9 @@
   "codeBlock": {
     "copy": "Copy",
     "copied": "Copied",
-    "copyCode": "Copy code"
+    "copyCode": "Copy code",
+    "toTerminal": "Terminal",
+    "runInTerminal": "Type into the terminal (without Enter)"
   },
   "pathMenu": {
     "hint": "Click for file actions",

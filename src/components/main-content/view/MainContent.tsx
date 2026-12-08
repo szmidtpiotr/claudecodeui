@@ -19,6 +19,7 @@ import type { Project } from '../../../types/app';
 import { TaskMasterPanel } from '../../task-master';
 import { useTerminalPanel } from '../../terminal-panel/hooks/useTerminalPanel';
 import TerminalPanel from '../../terminal-panel/view/TerminalPanel';
+import { TerminalSessionContext } from '../../terminal-panel/TerminalSessionContext';
 
 import MainContentHeader from './subcomponents/MainContentHeader';
 import MainContentStateView from './subcomponents/MainContentStateView';
@@ -160,6 +161,7 @@ function MainContent({
         <div className={`flex min-h-0 min-w-[200px] flex-col overflow-hidden ${editorExpanded || terminalCoversChat ? 'hidden' : ''} flex-1`}>
           <div className={`h-full ${activeTab === 'chat' ? 'block' : 'hidden'}`}>
             <ErrorBoundary showDetails>
+              <TerminalSessionContext.Provider value={terminalSessionId}>
               <ChatInterface
                 selectedProject={selectedProject}
                 selectedSession={selectedSession}
@@ -189,6 +191,7 @@ function MainContent({
                 onNewSession={onNewSession}
                 onShowAllTasks={tasksEnabled ? () => setActiveTab('tasks') : null}
               />
+              </TerminalSessionContext.Provider>
             </ErrorBoundary>
           </div>
 

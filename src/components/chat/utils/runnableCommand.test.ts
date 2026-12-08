@@ -1,0 +1,33 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+
+import { commandFromBlock, isRunnableCommand } from './runnableCommand';
+
+test('one-line shell commands are runnable', () => {
+  assert.equal(isRunnableCommand('bash', 'ls -la'), true);
+  assert.equal(isRunnableCommand(undefined, 'git status'), true);
+  assert.equal(isRunnableCommand('', 'pwd'), true);
+  for (const language of ['sh', 'shell', 'console', 'zsh']) {
+    assert.equal(isRunnableCommand(language, 'echo hi'), true, language);
+  }
+});
+
+test('a fenced block ending in a newline still counts as one line', () => {
+  assert.equal(isRunnableCommand('bash', 'ls -la\n'), true);
+  assert.equal(isRunnableCommand('bash', 'ls -la\r\n'), true);
+});
+
+test('other languages, several lines and empty blocks are not runnable', () => {
+  assert.equal(isRunnableCommand('python', 'print(1)'), false);
+  assert.equal(isRunnableCommand('text', 'ls'), false);
+  assert.equal(isRunnableCommand('bash', 'a\nb'), false);
+  assert.equal(isRunnableCommand('bash', 'a\rb'), false);
+  assert.equal(isRunnableCommand('bash', '   '), false);
+});
+
+test('commandFromBlock trims and drops the console prompt', () => {
+  assert.equal(commandFromBlock('console', '$ npm test'), 'npm test');
+  assert.equal(commandFromBlock('console', '$ npm test\n'), 'npm test');
+  assert.equal(commandFromBlock('bash', '  ls -la\n'), 'ls -la');
+  assert.equal(commandFromBlock('bash', '$ ls'), '$ ls');
+});

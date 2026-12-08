@@ -1,7 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { MouseEvent as ReactMouseEvent, RefObject } from 'react';
 
-import { closeTab as closeTabRequest, listTabs } from '../api/terminalTabsApi';
+import { TERMINAL_INSERT_EVENT, type TerminalInsertDetail } from '../../../utils/chatBridge';
+import {
+  TerminalTabsError,
+  closeTab as closeTabRequest,
+  insertIntoTab,
+  listTabs,
+} from '../api/terminalTabsApi';
 import {
   MAX_TERMINAL_TAB,
   clampPanelWidth,
@@ -21,6 +27,30 @@ export const openTerminalPanel = (): void => {
 // The chat column keeps at least this much room while the panel is dragged.
 const MIN_CHAT_WIDTH = 200;
 
+// A new tab's tmux session appears only once its terminal has connected.
+const INSERT_RETRY_MS = 300;
+const INSERT_TIMEOUT_MS = 5000;
+
+const delay = (ms: number) => new Promise<void>((resolve) => {
+  window.setTimeout(resolve, ms);
+});
+
+/** Types into a tab, waiting while the server says the tab does not exist yet (404). */
+async function insertWhenReady(sessionId: string, tab: number, text: string): Promise<void> {
+  const deadline = Date.now() + INSERT_TIMEOUT_MS;
+  for (;;) {
+    try {
+      await insertIntoTab(sessionId, tab, text);
+      return;
+    } catch (err) {
+      if (!(err instanceof TerminalTabsError) || err.status !== 404 || Date.now() >= deadline) {
+        throw err;
+      }
+    }
+    await delay(INSERT_RETRY_MS);
+  }
+}
+
 export type TerminalPanelController = {
   sessionId: string | null;
   isOpen: boolean;
@@ -38,6 +68,17 @@ export type TerminalPanelController = {
   error: string | null;
   setError: (message: string | null) => void;
 };
+
+/** Focuses the visible tab's xterm (hidden tabs have no layout box). */
+function focusActiveTerminal(panel: HTMLElement | null): void {
+  const textareas = panel?.querySelectorAll<HTMLTextAreaElement>('textarea.xterm-helper-textarea') ?? [];
+  for (const textarea of Array.from(textareas)) {
+    if (textarea.closest('.hidden') === null) {
+      textarea.focus();
+      return;
+    }
+  }
+}
 
 /**
  * State of the terminal panel beside the chat: open/closed, width and the
@@ -61,6 +102,8 @@ export function useTerminalPanel(sessionId: string | null): TerminalPanelControl
   tabsRef.current = tabs;
   const sessionIdRef = useRef(sessionId);
   sessionIdRef.current = sessionId;
+  const activeTabRef = useRef(activeTab);
+  activeTabRef.current = activeTab;
 
   useEffect(() => {
     writePanelPrefs({ open: isOpen, width });
@@ -142,6 +185,47 @@ export function useTerminalPanel(sessionId: string | null): TerminalPanelControl
       setError(err instanceof Error ? err.message : String(err));
     }
   }, []);
+
+  // "▶" on a chat code block: open the panel, make sure a tab exists, type the
+  // command into the active tab (never Enter), then focus that terminal.
+  useEffect(() => {
+    const handleInsert = (event: Event) => {
+      const command = (event as CustomEvent<TerminalInsertDetail>).detail?.command;
+      const currentSession = sessionIdRef.current;
+      if (typeof command !== 'string' || !command || /[\r\n]/.test(command) || !currentSession) {
+        return;
+      }
+      setIsOpen(true);
+      setError(null);
+      void (async () => {
+        try {
+          let known = tabsRef.current;
+          if (known.length === 0) {
+            const { tabs: listed } = await listTabs(currentSession);
+            if (sessionIdRef.current !== currentSession) return;
+            const serverList = listed.map((item) => item.tab);
+            setServerTabs(serverList);
+            known = mergeTabs(serverList, tabsRef.current);
+            tabsRef.current = known;
+          }
+          let target = activeTabRef.current !== null && known.includes(activeTabRef.current)
+            ? activeTabRef.current
+            : known[0];
+          if (target === undefined) {
+            target = await addTab();
+          } else {
+            setActiveTabState(target);
+          }
+          await insertWhenReady(currentSession, target, command);
+          focusActiveTerminal(panelRef.current);
+        } catch (err) {
+          setError(err instanceof Error ? err.message : String(err));
+        }
+      })();
+    };
+    window.addEventListener(TERMINAL_INSERT_EVENT, handleInsert);
+    return () => window.removeEventListener(TERMINAL_INSERT_EVENT, handleInsert);
+  }, [addTab]);
 
   const startResize = useCallback((event: ReactMouseEvent<HTMLElement>) => {
     event.preventDefault();
