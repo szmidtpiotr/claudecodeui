@@ -50,6 +50,36 @@ export const writePanelPrefs = (prefs: TerminalPanelPrefs): void => {
   }
 };
 
+/**
+ * Which conversations had the panel open, so each one comes back the way it
+ * was left. Newest last; only the most recent ones are kept.
+ */
+export const OPEN_SESSIONS_KEY = 'terminal-panel-open-sessions';
+export const MAX_REMEMBERED_SESSIONS = 200;
+
+const readOpenSessions = (): string[] => {
+  try {
+    const parsed = JSON.parse(storage()?.getItem(OPEN_SESSIONS_KEY) ?? '[]') as unknown;
+    return Array.isArray(parsed) ? parsed.filter((id): id is string => typeof id === 'string') : [];
+  } catch {
+    return [];
+  }
+};
+
+export const isPanelOpenFor = (sessionId: string | null): boolean =>
+  Boolean(sessionId) && readOpenSessions().includes(sessionId as string);
+
+export const rememberPanelOpen = (sessionId: string | null, open: boolean): void => {
+  if (!sessionId) return;
+  const others = readOpenSessions().filter((id) => id !== sessionId);
+  const next = open ? [...others, sessionId].slice(-MAX_REMEMBERED_SESSIONS) : others;
+  try {
+    storage()?.setItem(OPEN_SESSIONS_KEY, JSON.stringify(next));
+  } catch {
+    // Storage full or blocked: the panel still works, it just forgets.
+  }
+};
+
 /** Tabs known to the server plus tabs opened here that tmux has not listed yet. */
 export const mergeTabs = (serverTabs: number[], localTabs: number[]): number[] =>
   Array.from(new Set([...serverTabs, ...localTabs])).sort((a, b) => a - b);

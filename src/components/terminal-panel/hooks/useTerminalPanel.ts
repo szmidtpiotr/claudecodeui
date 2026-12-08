@@ -12,10 +12,11 @@ import {
   MAX_TERMINAL_TAB,
   clampPanelWidth,
   confirmFreshTabs,
-  initialPanelOpen,
   mergeTabs,
   nextFreeTab,
   readPanelPrefs,
+  isPanelOpenFor,
+  rememberPanelOpen,
   shouldRetryInsert,
   tabAfterRemoval,
   writePanelPrefs,
@@ -104,7 +105,8 @@ function focusActiveTerminal(panel: HTMLElement | null): void {
  */
 export function useTerminalPanel(sessionId: string | null, isMobile = false): TerminalPanelController {
   const [prefs] = useState(readPanelPrefs);
-  const [isOpen, setIsOpen] = useState(() => initialPanelOpen(prefs, isMobile));
+  // Open/closed is remembered per conversation (desktop; a phone starts on the chat).
+  const [isOpen, setIsOpenState] = useState(() => !isMobile && isPanelOpenFor(sessionId));
   const [width, setWidth] = useState(prefs.width);
   const [serverTabs, setServerTabs] = useState<number[]>([]);
   const [localTabs, setLocalTabs] = useState<number[]>([]);
@@ -126,16 +128,24 @@ export function useTerminalPanel(sessionId: string | null, isMobile = false): Te
   activeTabRef.current = activeTab;
 
   useEffect(() => {
-    // A phone's open/closed state is not remembered (see initialPanelOpen).
-    writePanelPrefs({ open: isMobile ? readPanelPrefs().open : isOpen, width });
-  }, [isMobile, isOpen, width]);
+    writePanelPrefs({ open: false, width });
+  }, [width]);
 
   const isMobileRef = useRef(isMobile);
   isMobileRef.current = isMobile;
 
-  // Another conversation has its own tabs; on a phone it opens on the chat.
+  // Every change made here is remembered for this conversation (desktop only).
+  const setIsOpen = useCallback((next: boolean | ((previous: boolean) => boolean)) => {
+    setIsOpenState((previous) => {
+      const value = typeof next === 'function' ? next(previous) : next;
+      if (!isMobileRef.current) rememberPanelOpen(sessionIdRef.current, value);
+      return value;
+    });
+  }, []);
+
+  // Another conversation has its own tabs and its own open/closed state.
   useEffect(() => {
-    if (isMobileRef.current) setIsOpen(false);
+    setIsOpenState(!isMobileRef.current && isPanelOpenFor(sessionId));
     setServerTabs([]);
     setLocalTabs([]);
     tabsLoadedRef.current = false;
@@ -188,16 +198,16 @@ export function useTerminalPanel(sessionId: string | null, isMobile = false): Te
     }
   }, [activeTab, tabs]);
 
-  const open = useCallback(() => setIsOpen(true), []);
-  const close = useCallback(() => setIsOpen(false), []);
-  const toggle = useCallback(() => setIsOpen((previous) => !previous), []);
+  const open = useCallback(() => setIsOpen(true), [setIsOpen]);
+  const close = useCallback(() => setIsOpen(false), [setIsOpen]);
+  const toggle = useCallback(() => setIsOpen((previous) => !previous), [setIsOpen]);
   const setActiveTab = useCallback((tab: number) => setActiveTabState(tab), []);
 
   useEffect(() => {
     const handleOpen = () => setIsOpen(true);
     window.addEventListener(TERMINAL_PANEL_OPEN_EVENT, handleOpen);
     return () => window.removeEventListener(TERMINAL_PANEL_OPEN_EVENT, handleOpen);
-  }, []);
+  }, [setIsOpen]);
 
   // The tmux session is created by the server when the tab's terminal connects.
   const addTab = useCallback(async (): Promise<number> => {
@@ -215,7 +225,7 @@ export function useTerminalPanel(sessionId: string | null, isMobile = false): Te
     setActiveTabState(tab);
     setIsOpen(true);
     return tab;
-  }, [refreshTabs]);
+  }, [refreshTabs, setIsOpen]);
 
   const removeTab = useCallback((tab: number) => {
     const before = tabsRef.current;
@@ -273,7 +283,7 @@ export function useTerminalPanel(sessionId: string | null, isMobile = false): Te
     };
     window.addEventListener(TERMINAL_INSERT_EVENT, handleInsert);
     return () => window.removeEventListener(TERMINAL_INSERT_EVENT, handleInsert);
-  }, [addTab, refreshTabs]);
+  }, [addTab, refreshTabs, setIsOpen]);
 
   const startResize = useCallback((event: ReactMouseEvent<HTMLElement>) => {
     event.preventDefault();

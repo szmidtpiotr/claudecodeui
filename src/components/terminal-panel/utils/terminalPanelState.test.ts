@@ -12,6 +12,10 @@ import {
   nextFreeTab,
   readPanelPrefs,
   writePanelPrefs,
+  isPanelOpenFor,
+  rememberPanelOpen,
+  OPEN_SESSIONS_KEY,
+  MAX_REMEMBERED_SESSIONS,
 } from './terminalPanelState';
 
 const installStorage = (initial: Record<string, string> = {}) => {
@@ -109,4 +113,31 @@ test('typing into a tab is retried only while the tab does not exist yet (404)',
   assert.equal(shouldRetryInsert(400, 0), false);
   assert.equal(shouldRetryInsert(500, 0), false);
   assert.equal(shouldRetryInsert(undefined, 0), false);
+});
+
+test('remembers the open panel per conversation', () => {
+  installStorage();
+  assert.equal(isPanelOpenFor('s1'), false);
+  rememberPanelOpen('s1', true);
+  rememberPanelOpen('s2', false);
+  assert.equal(isPanelOpenFor('s1'), true);
+  assert.equal(isPanelOpenFor('s2'), false);
+  rememberPanelOpen('s1', false);
+  assert.equal(isPanelOpenFor('s1'), false);
+  assert.equal(isPanelOpenFor(null), false);
+});
+
+test('keeps only the most recently opened conversations', () => {
+  const data = installStorage();
+  for (let i = 0; i < MAX_REMEMBERED_SESSIONS + 5; i += 1) rememberPanelOpen(`s${i}`, true);
+  assert.equal(isPanelOpenFor('s0'), false);
+  assert.equal(isPanelOpenFor(`s${MAX_REMEMBERED_SESSIONS + 4}`), true);
+  assert.equal(JSON.parse(data.get(OPEN_SESSIONS_KEY)!).length, MAX_REMEMBERED_SESSIONS);
+});
+
+test('a broken stored list counts as nothing open', () => {
+  installStorage({ [OPEN_SESSIONS_KEY]: '{oops' });
+  assert.equal(isPanelOpenFor('s1'), false);
+  rememberPanelOpen('s1', true);
+  assert.equal(isPanelOpenFor('s1'), true);
 });
