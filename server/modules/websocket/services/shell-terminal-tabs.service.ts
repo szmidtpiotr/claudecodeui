@@ -18,6 +18,10 @@ const MAX_TAB = 99;
 const DEFAULT_LINES = 200;
 const MIN_LINES = 1;
 const MAX_LINES = 2000;
+const MAX_INSERT_LENGTH = 4000;
+// Control characters other than tab: a line break, but also Ctrl-O or an
+// escape sequence, would make bash run or rewrite the line.
+const CONTROL_CHARACTERS = /[\x00-\x08\x0a-\x1f\x7f-\x9f]/;
 
 function isValidSessionId(value: unknown): value is string {
   return typeof value === 'string' && SESSION_ID_PATTERN.test(value);
@@ -196,12 +200,20 @@ export function captureTerminalTab(sessionId: string, tab: number, lines: number
   }
 }
 
+/** One line of at most 4000 characters with no control character except tab. */
+export function isInsertableText(text: unknown): text is string {
+  return typeof text === 'string'
+    && text.length > 0
+    && text.length <= MAX_INSERT_LENGTH
+    && !CONTROL_CHARACTERS.test(text);
+}
+
 /**
  * Types `text` into a tab without pressing Enter, so nothing runs until the
- * user presses it. Refuses text with a line break (it would run the line).
+ * user presses it. Refuses anything but one line of printable text.
  */
 export function insertIntoTerminalTab(sessionId: string, tab: number, text: string): boolean {
-  if (typeof text !== 'string' || /[\r\n]/.test(text)) {
+  if (!isInsertableText(text)) {
     return false;
   }
   let name: string;

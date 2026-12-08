@@ -11,6 +11,7 @@ process.env.SHELL_TMUX_SOCKET = `ccui-test-${process.pid}`;
 
 const {
   TERMINAL_TAB_PREFIX,
+  isInsertableText,
   nextFreeTab,
   parseTabParams,
   parseTerminalTabListing,
@@ -99,4 +100,19 @@ test('a clean-environment tmux client passes only the given variables', () => {
 test('a regular tmux client still passes the server environment', () => {
   const args = buildTmuxClientArgs({ name: 'ccui-x', cwd: '/p', command: 'claude', env: {} });
   assert.ok(args.some((arg) => arg.startsWith('PATH=')));
+});
+
+test('only one line of printable text may be typed into a tab', () => {
+  assert.equal(isInsertableText('git status --short'), true);
+  assert.equal(isInsertableText('printf "a\tb"'), true);
+  assert.equal(isInsertableText('ls\tx'), true); // tab only completes
+  assert.equal(isInsertableText('a\nb'), false);
+  assert.equal(isInsertableText('ls\r'), false);
+  assert.equal(isInsertableText('echo hi\x0f'), false); // Ctrl-O runs the line in bash
+  assert.equal(isInsertableText('x\x1b[A'), false);
+  assert.equal(isInsertableText('x\x7f'), false);
+  assert.equal(isInsertableText('x\u009b'), false);
+  assert.equal(isInsertableText(''), false);
+  assert.equal(isInsertableText('x'.repeat(4001)), false);
+  assert.equal(isInsertableText(42), false);
 });

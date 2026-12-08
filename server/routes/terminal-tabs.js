@@ -3,6 +3,7 @@ import express from 'express';
 import {
   captureTerminalTab,
   insertIntoTerminalTab,
+  isInsertableText,
   killTerminalTab,
   listTerminalTabs,
   nextFreeTab,
@@ -15,8 +16,6 @@ import {
  * `terminalTab`); these routes list, read, type into and close them.
  */
 const router = express.Router();
-
-const MAX_INSERT_LENGTH = 4000;
 
 function readParams(req, res, { needsTab }) {
   const params = parseTabParams(req.params.sessionId, req.params.tab, req.query?.lines);
@@ -51,8 +50,8 @@ router.post('/:sessionId/:tab/insert', (req, res) => {
   const params = readParams(req, res, { needsTab: true });
   if (!params) return;
   const text = req.body?.text;
-  if (typeof text !== 'string' || text.length === 0 || text.length > MAX_INSERT_LENGTH || /[\r\n]/.test(text)) {
-    return res.status(400).json({ error: 'Text must be one line of at most 4000 characters' });
+  if (!isInsertableText(text)) {
+    return res.status(400).json({ error: 'Text must be one line of at most 4000 characters, without control characters' });
   }
   if (!insertIntoTerminalTab(params.sessionId, params.tab, text)) {
     return res.status(404).json({ error: 'Terminal tab not found' });

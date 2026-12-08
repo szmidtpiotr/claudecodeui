@@ -6,6 +6,7 @@ export { isConversationOpenInShell, notifyShellPendingReports, openLinkInShellTa
 export {
   captureTerminalTab,
   insertIntoTerminalTab,
+  isInsertableText,
   killTerminalTab,
   listTerminalTabs,
   nextFreeTab,
