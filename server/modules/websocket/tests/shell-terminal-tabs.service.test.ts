@@ -12,6 +12,7 @@ process.env.SHELL_TMUX_SOCKET = `ccui-test-${process.pid}`;
 const {
   TERMINAL_TAB_PREFIX,
   isInsertableText,
+  INSERT_FORBIDDEN_CHARACTERS,
   parsePaneState,
   parseTerminalTabInit,
   TERMINAL_TAB_EXITED,
@@ -153,4 +154,9 @@ test('an existing tab is attached without the power to create it again', () => {
 
 test('the exited message and close code are fixed for the client', () => {
   assert.deepEqual(TERMINAL_TAB_EXITED, { type: 'terminal-tab-exited', closeCode: 4001, closeReason: 'terminal-tab-exited' });
+});
+
+test('the characters refused in typed text are one documented class (the client copies it)', () => {
+  assert.equal(INSERT_FORBIDDEN_CHARACTERS.source, String.raw`[\x00-\x08\x0a-\x1f\x7f-\x9f]`);
+  assert.equal(INSERT_FORBIDDEN_CHARACTERS.flags, '');
 });

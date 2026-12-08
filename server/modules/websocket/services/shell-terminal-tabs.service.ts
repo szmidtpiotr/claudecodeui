@@ -19,9 +19,14 @@ const DEFAULT_LINES = 200;
 const MIN_LINES = 1;
 const MAX_LINES = 2000;
 const MAX_INSERT_LENGTH = 4000;
-// Control characters other than tab: a line break, but also Ctrl-O or an
-// escape sequence, would make bash run or rewrite the line.
-const CONTROL_CHARACTERS = /[\x00-\x08\x0a-\x1f\x7f-\x9f]/;
+/**
+ * Characters refused in text typed into a terminal tab: every C0 control
+ * character except tab (0x09), DEL and the C1 range. A line break, but also
+ * Ctrl-O or an escape sequence, would make bash run or rewrite the line.
+ * The single source of this range; the chat's "run in terminal" button
+ * (src/components/chat/utils/runnableCommand.ts) uses the same one.
+ */
+export const INSERT_FORBIDDEN_CHARACTERS = /[\x00-\x08\x0a-\x1f\x7f-\x9f]/;
 
 function isValidSessionId(value: unknown): value is string {
   return typeof value === 'string' && SESSION_ID_PATTERN.test(value);
@@ -235,7 +240,7 @@ export function isInsertableText(text: unknown): text is string {
   return typeof text === 'string'
     && text.length > 0
     && text.length <= MAX_INSERT_LENGTH
-    && !CONTROL_CHARACTERS.test(text);
+    && !INSERT_FORBIDDEN_CHARACTERS.test(text);
 }
 
 const SHELL_COMMANDS = new Set(['bash', 'sh', 'zsh', 'dash', 'fish']);
