@@ -563,8 +563,19 @@ app.get('/api/files/raw', authenticateToken, async (req, res) => {
         }
         const resolved = path.resolve(filePath);
         // Security: restrict to workspace root so only project files are served.
+        // Images are also allowed from Claude Code's per-user temp folder
+        // (/tmp/claude-<uid>/…/scratchpad), where agents save screenshots
+        // they then Read — otherwise clicking such a Read shows "Unable to load image".
         const wsRoot = path.resolve(WORKSPACES_ROOT) + path.sep;
-        if (!resolved.startsWith(wsRoot)) {
+        const agentTmpRoot = typeof process.getuid === 'function'
+            ? path.join(os.tmpdir(), `claude-${process.getuid()}`) + path.sep
+            : null;
+        const isAllowed = (p) => {
+            if (p.startsWith(wsRoot)) return true;
+            return Boolean(agentTmpRoot && p.startsWith(agentTmpRoot)
+                && String(mime.lookup(p) || '').startsWith('image/'));
+        };
+        if (!isAllowed(resolved)) {
             return res.status(403).json({ error: 'Path outside workspace root' });
         }
         try { await fsPromises.access(resolved); } catch {
@@ -575,7 +586,7 @@ app.get('/api/files/raw', authenticateToken, async (req, res) => {
         try { realResolved = await fsPromises.realpath(resolved); } catch {
             return res.status(404).json({ error: 'File not found' });
         }
-        if (!realResolved.startsWith(wsRoot)) {
+        if (!isAllowed(realResolved)) {
             return res.status(403).json({ error: 'Path outside workspace root' });
         }
         const mimeType = mime.lookup(realResolved) || 'application/octet-stream';
