@@ -13,13 +13,15 @@ const {
   TERMINAL_TAB_PREFIX,
   isInsertableText,
   parsePaneState,
+  parseTerminalTabInit,
+  TERMINAL_TAB_EXITED,
   nextFreeTab,
   parseTabParams,
   parseTerminalTabListing,
   terminalTabName,
   terminalTabShellCommand,
 } = await import('@/modules/websocket/services/shell-terminal-tabs.service.js');
-const { buildTmuxClientArgs } = await import('@/modules/websocket/services/shell-tmux.service.js');
+const { buildTmuxAttachArgs, buildTmuxClientArgs } = await import('@/modules/websocket/services/shell-tmux.service.js');
 
 test('names a terminal tab after its conversation and number, under the ccui- prefix', () => {
   assert.equal(terminalTabName('abc-1', 2), 'ccui-term-abc-1-2');
@@ -130,4 +132,25 @@ test('reads the pane state and tells a waiting shell from a busy program', () =>
   assert.equal(parsePaneState('0 0 vim')?.busy, true);
   assert.equal(parsePaneState(''), null);
   assert.equal(parsePaneState('x y bash'), null);
+});
+
+test('reads the terminalTab field of init; only create: true may create the tab', () => {
+  assert.deepEqual(parseTerminalTabInit({ sessionId: 's1', tab: 2, create: true }), { sessionId: 's1', tab: 2, create: true });
+  assert.deepEqual(parseTerminalTabInit({ sessionId: 's1', tab: 2 }), { sessionId: 's1', tab: 2, create: false });
+  assert.deepEqual(parseTerminalTabInit({ sessionId: 's1', tab: 2, create: 'yes' }), { sessionId: 's1', tab: 2, create: false });
+  assert.equal(parseTerminalTabInit({ sessionId: 's1' }), null);
+  assert.equal(parseTerminalTabInit({ sessionId: 'a/b', tab: 1 }), null);
+  assert.equal(parseTerminalTabInit(null), null);
+  assert.equal(parseTerminalTabInit('s1'), null);
+});
+
+test('an existing tab is attached without the power to create it again', () => {
+  const args = buildTmuxAttachArgs('ccui-term-s-1');
+  assert.ok(args.includes('attach-session'));
+  assert.ok(!args.includes('new-session'));
+  assert.deepEqual(args.slice(-2), ['-t', '=ccui-term-s-1']);
+});
+
+test('the exited message and close code are fixed for the client', () => {
+  assert.deepEqual(TERMINAL_TAB_EXITED, { type: 'terminal-tab-exited', closeCode: 4001, closeReason: 'terminal-tab-exited' });
 });

@@ -95,6 +95,36 @@ export function parseTabParams(
   return { sessionId, tab: tabNumber, lines: lineCount };
 }
 
+/**
+ * Sent to the client when its tab is gone (the shell exited, the tab was
+ * closed elsewhere, or an init asked to attach to a tab that no longer
+ * exists): `{ type, tab }`, then the websocket is closed with this code and
+ * reason. The client then drops the tab instead of reconnecting.
+ */
+export const TERMINAL_TAB_EXITED = {
+  type: 'terminal-tab-exited',
+  closeCode: 4001,
+  closeReason: 'terminal-tab-exited',
+} as const;
+
+/**
+ * The `terminalTab` field of a websocket init: `{ sessionId, tab, create }`.
+ * Only `create: true` (a tab the user just added) may start a new tmux
+ * session; otherwise the tab is only attached, so a closed tab is not
+ * brought back by a reconnect.
+ */
+export function parseTerminalTabInit(value: unknown): { sessionId: string; tab: number; create: boolean } | null {
+  if (!value || typeof value !== 'object') {
+    return null;
+  }
+  const request = value as { sessionId?: unknown; tab?: unknown; create?: unknown };
+  const params = parseTabParams(request.sessionId, request.tab);
+  if (!params || params.tab === null) {
+    return null;
+  }
+  return { sessionId: params.sessionId, tab: params.tab, create: request.create === true };
+}
+
 /** Picks the tabs of one conversation from `list-sessions -F '#{session_name}\t#{pane_current_path}'`. */
 export function parseTerminalTabListing(listing: string, sessionId: string): Array<{ tab: number; cwd: string }> {
   const prefix = tabPrefix(sessionId);

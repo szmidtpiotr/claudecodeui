@@ -336,6 +336,14 @@ export function buildTmuxClientArgs(options: {
   ];
 }
 
+/** Arguments for a tmux client that attaches to an existing session and never creates it. */
+export function buildTmuxAttachArgs(name: string): string[] {
+  ensureConfig();
+  startIdleReaper();
+
+  return ['-L', TMUX_SOCKET, '-f', TMUX_CONFIG_PATH, 'attach-session', '-t', `=${name}`];
+}
+
 /**
  * Picks the session id for a "new session" terminal of a project. A terminal
  * that is still attached somewhere, or was left less than 30 minutes ago, is
