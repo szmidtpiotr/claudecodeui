@@ -9,7 +9,10 @@ export const isRunnableCommand = (language: string | undefined, raw: string): bo
   if (!SHELL_LANGUAGES.has((language ?? '').toLowerCase())) return false;
   // A fenced block arrives with its closing newline; only inner lines count.
   const command = raw.trim();
-  return command !== '' && !/[\r\n]/.test(command);
+  // Any control character but Tab is refused by the server (Ctrl-O, for one,
+  // makes bash run the line), so such a block gets no button either.
+  // eslint-disable-next-line no-control-regex
+  return command !== '' && command.length <= 4000 && !/[\x00-\x08\x0a-\x1f\x7f]/.test(command);
 };
 
 /** The command to type: trimmed, and without the `$ ` prompt of console blocks. */

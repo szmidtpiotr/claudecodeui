@@ -39,3 +39,9 @@ test('a conversation without an id gets no run button', () => {
   assert.equal(canRunInTerminal('abc-123', 'bash', 'ls\n'), true);
   assert.equal(canRunInTerminal('abc-123', 'bash', 'a\nb'), false);
 });
+
+test('isRunnableCommand refuses control characters the server would refuse', () => {
+  assert.equal(isRunnableCommand('bash', 'ls\x0f'), false);
+  assert.equal(isRunnableCommand('bash', 'echo \x1b[31m'), false);
+  assert.equal(isRunnableCommand('bash', 'printf "a\tb"'), true);
+});
