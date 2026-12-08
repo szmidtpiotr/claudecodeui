@@ -1,14 +1,23 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import test from 'node:test';
 
-import {
+// buildTmuxClientArgs writes the tmux config under HOME and re-reads it on the
+// tmux socket: point both away from the real ones before the module loads.
+process.env.HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'ccui-term-tabs-'));
+process.env.SHELL_TMUX_SOCKET = `ccui-test-${process.pid}`;
+
+const {
   TERMINAL_TAB_PREFIX,
   nextFreeTab,
   parseTabParams,
   parseTerminalTabListing,
   terminalTabName,
   terminalTabShellCommand,
-} from '@/modules/websocket/services/shell-terminal-tabs.service.js';
+} = await import('@/modules/websocket/services/shell-terminal-tabs.service.js');
+const { buildTmuxClientArgs } = await import('@/modules/websocket/services/shell-tmux.service.js');
 
 test('names a terminal tab after its conversation and number, under the ccui- prefix', () => {
   assert.equal(terminalTabName('abc-1', 2), 'ccui-term-abc-1-2');
@@ -71,4 +80,23 @@ test('picks the smallest free tab number', () => {
   assert.equal(nextFreeTab([1, 2, 4]), 3);
   assert.equal(nextFreeTab([]), 1);
   assert.equal(nextFreeTab([2, 3]), 1);
+});
+
+test('a clean-environment tmux client passes only the given variables', () => {
+  const args = buildTmuxClientArgs({
+    name: 'ccui-term-s-1',
+    cwd: '/p',
+    command: 'bash -l',
+    env: { A: '1' },
+    cleanEnv: true,
+  });
+  assert.ok(!args.some((arg) => arg.startsWith('PATH=')));
+  const envArgs = args.flatMap((arg, i) => (args[i - 1] === '-e' ? [arg] : []));
+  assert.deepEqual(envArgs, ['A=1']);
+  assert.equal(args.at(-1), 'bash -l');
+});
+
+test('a regular tmux client still passes the server environment', () => {
+  const args = buildTmuxClientArgs({ name: 'ccui-x', cwd: '/p', command: 'claude', env: {} });
+  assert.ok(args.some((arg) => arg.startsWith('PATH=')));
 });

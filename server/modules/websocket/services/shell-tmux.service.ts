@@ -274,11 +274,11 @@ export function hasTmuxSession(name: string): boolean {
  * started by another unit with a bare environment, so the CLI gets this
  * process's environment explicitly.
  */
-function sessionEnvironmentArgs(extraEnv: Record<string, string>): string[] {
+function sessionEnvironmentArgs(extraEnv: Record<string, string>, cleanEnv = false): string[] {
   const skipped = new Set(['TERM', 'TMUX', 'TMUX_PANE']);
   const merged: Record<string, string> = {};
 
-  for (const [name, value] of Object.entries(process.env)) {
+  for (const [name, value] of Object.entries(cleanEnv ? {} : process.env)) {
     if (value === undefined || skipped.has(name) || name.startsWith('npm_')) {
       continue;
     }
@@ -296,13 +296,16 @@ function sessionEnvironmentArgs(extraEnv: Record<string, string>): string[] {
 
 /**
  * Arguments for a tmux client that attaches to the named session, creating it
- * with `command` when it does not exist yet.
+ * with `command` when it does not exist yet. `cleanEnv` hands the session only
+ * `env`, not this process's environment (terminal tabs: what they show can
+ * reach the model).
  */
 export function buildTmuxClientArgs(options: {
   name: string;
   cwd: string;
   command: string;
   env: Record<string, string>;
+  cleanEnv?: boolean;
 }): string[] {
   ensureConfig();
   startIdleReaper();
@@ -318,7 +321,7 @@ export function buildTmuxClientArgs(options: {
     options.name,
     '-c',
     options.cwd,
-    ...sessionEnvironmentArgs(options.env),
+    ...sessionEnvironmentArgs(options.env, options.cleanEnv),
     options.command,
   ];
 }
