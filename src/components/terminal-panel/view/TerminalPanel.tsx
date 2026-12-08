@@ -290,7 +290,7 @@ export default function TerminalPanel({ panel, selectedProject, isMobile, isVisi
               type="button"
               onClick={handleAdd}
               disabled={!panel.tabsLoaded}
-              className="flex items-center gap-2 disabled:opacity-40 rounded-md bg-gray-700 px-3 py-2 text-sm text-gray-100 hover:bg-gray-600"
+              className="flex items-center gap-2 rounded-md bg-gray-700 px-3 py-2 text-sm text-gray-100 hover:bg-gray-600 disabled:opacity-40"
             >
               <Plus className="h-4 w-4" />
               {t('terminalPanel.newTab', { defaultValue: 'New terminal' })}

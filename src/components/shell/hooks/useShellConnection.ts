@@ -5,13 +5,13 @@ import type { Terminal } from '@xterm/xterm';
 
 import type { Project, ProjectSession } from '../../../types/app';
 import type { TerminalTabRef } from '../types/types';
-
-/** Close code the server uses when a terminal tab's process has ended. */
-export const TERMINAL_TAB_EXITED_CLOSE_CODE = 4001;
 import { TERMINAL_INIT_DELAY_MS } from '../constants/constants';
 import { readChatRunOptions } from '../utils/chatRunOptions';
 import { claimLink, openableLink, openInNewTab } from '../utils/openLink';
 import { getShellWebSocketUrl, parseShellMessage, sendSocketMessage } from '../utils/socket';
+
+/** Close code the server uses when a terminal tab's process has ended. */
+export const TERMINAL_TAB_EXITED_CLOSE_CODE = 4001;
 
 const ANSI_ESCAPE_REGEX =
   /(?:\u001B\[[0-?]*[ -/]*[@-~]|\u009B[0-?]*[ -/]*[@-~]|\u001B\][^\u0007\u001B]*(?:\u0007|\u001B\\)|\u009D[^\u0007\u009C]*(?:\u0007|\u009C)|\u001B[PX^_][^\u001B]*\u001B\\|[\u0090\u0098\u009E\u009F][^\u009C]*\u009C|\u001B[@-Z\\-_])/g;
