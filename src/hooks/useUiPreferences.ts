@@ -6,7 +6,6 @@ type UiPreferences = {
   showRawParameters: boolean;
   showThinking: boolean;
   showCompactSummaries: boolean;
-  autoScrollToBottom: boolean;
   sendByCtrlEnter: boolean;
   sidebarVisible: boolean;
   showImageThumbnails: boolean;
@@ -42,7 +41,6 @@ const DEFAULTS: UiPreferences = {
   showRawParameters: false,
   showThinking: true,
   showCompactSummaries: false,
-  autoScrollToBottom: true,
   sendByCtrlEnter: false,
   sidebarVisible: true,
   showImageThumbnails: true,

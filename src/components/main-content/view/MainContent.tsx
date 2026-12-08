@@ -61,7 +61,7 @@ function MainContent({
   onRenameSession,
 }: MainContentProps) {
   const { preferences } = useUiPreferences();
-  const { autoExpandTools, collapseToolsByDefault, showRawParameters, showThinking, showCompactSummaries, autoScrollToBottom, sendByCtrlEnter, showImageThumbnails, collapseErrorResults } = preferences;
+  const { autoExpandTools, collapseToolsByDefault, showRawParameters, showThinking, showCompactSummaries, sendByCtrlEnter, showImageThumbnails, collapseErrorResults } = preferences;
 
   const { currentProject, setCurrentProject } = useTaskMaster() as TaskMasterContextValue;
   const { tasksEnabled, isTaskMasterInstalled } = useTasksSettings() as TasksSettingsContextValue;
@@ -182,7 +182,6 @@ function MainContent({
                 showRawParameters={showRawParameters}
                 showThinking={showThinking}
                 showCompactSummaries={showCompactSummaries}
-                autoScrollToBottom={autoScrollToBottom}
                 sendByCtrlEnter={sendByCtrlEnter}
                 showImageThumbnails={showImageThumbnails}
                 collapseErrorResults={collapseErrorResults}

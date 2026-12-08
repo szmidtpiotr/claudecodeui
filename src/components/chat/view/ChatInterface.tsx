@@ -55,7 +55,6 @@ function ChatInterface({
   showRawParameters,
   showThinking,
   showCompactSummaries,
-  autoScrollToBottom,
   sendByCtrlEnter,
   showImageThumbnails = true,
   collapseErrorResults = false,
@@ -144,13 +143,14 @@ function ChatInterface({
     scrollContainerRef,
     scrollToBottom,
     scrollToBottomAndReset,
-    handleScroll,
+    handleWheel,
+    handleTouchStart,
+    handleTouchMove,
   } = useChatSessionState({
     selectedProject,
     selectedSession,
     ws,
     sendMessage,
-    autoScrollToBottom,
     externalMessageUpdate,
     newSessionTrigger,
     processingSessions,
@@ -461,13 +461,15 @@ function ChatInterface({
     if (!container) return;
     const target = container.querySelector<HTMLElement>(`[data-message-timestamp="${CSS.escape(id)}"]`);
     if (target) {
+      // Detach first so live output does not pull the view back down mid-jump.
+      setIsUserScrolledUp(true);
       target.scrollIntoView({ behavior: 'smooth', block: 'start' });
       target.classList.add('ring-2', 'ring-primary/40', 'rounded-xl');
       setTimeout(() => {
         target.classList.remove('ring-2', 'ring-primary/40', 'rounded-xl');
       }, 1500);
     }
-  }, [scrollContainerRef]);
+  }, [scrollContainerRef, setIsUserScrolledUp]);
 
   const { state: dictationState, errorMessage: dictationError, toggleRecording } = useWhisperDictation({
     onTranscription: (text) => {
@@ -631,8 +633,9 @@ function ChatInterface({
         )}
         <ChatMessagesPane
           scrollContainerRef={scrollContainerRef}
-          onWheel={handleScroll}
-          onTouchMove={handleScroll}
+          onWheel={handleWheel}
+          onTouchStart={handleTouchStart}
+          onTouchMove={handleTouchMove}
           isLoadingSessionMessages={isLoadingSessionMessages}
           chatMessages={chatMessages}
           selectedSession={selectedSession}

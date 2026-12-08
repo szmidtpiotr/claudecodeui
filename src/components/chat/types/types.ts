@@ -123,7 +123,6 @@ export interface ChatInterfaceProps {
   showRawParameters?: boolean;
   showThinking?: boolean;
   showCompactSummaries?: boolean;
-  autoScrollToBottom?: boolean;
   sendByCtrlEnter?: boolean;
   showImageThumbnails?: boolean;
   collapseErrorResults?: boolean;

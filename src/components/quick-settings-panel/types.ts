@@ -7,7 +7,6 @@ export type PreferenceToggleKey =
   | 'showRawParameters'
   | 'showThinking'
   | 'showCompactSummaries'
-  | 'autoScrollToBottom'
   | 'sendByCtrlEnter'
   | 'showImageThumbnails'
   | 'collapseErrorResults';

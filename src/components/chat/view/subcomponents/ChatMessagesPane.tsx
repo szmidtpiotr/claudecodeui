@@ -1,7 +1,7 @@
 import { memo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useCallback, useRef } from 'react';
-import type { Dispatch, RefObject, SetStateAction } from 'react';
+import type { Dispatch, RefObject, SetStateAction, TouchEvent, WheelEvent } from 'react';
 
 import type { ChatMessage } from '../../types/types';
 import type {
@@ -17,8 +17,9 @@ import ProviderSelectionEmptyState from './ProviderSelectionEmptyState';
 
 interface ChatMessagesPaneProps {
   scrollContainerRef: RefObject<HTMLDivElement>;
-  onWheel: () => void;
-  onTouchMove: () => void;
+  onWheel: (event: WheelEvent<HTMLDivElement>) => void;
+  onTouchStart: (event: TouchEvent<HTMLDivElement>) => void;
+  onTouchMove: (event: TouchEvent<HTMLDivElement>) => void;
   isLoadingSessionMessages: boolean;
   chatMessages: ChatMessage[];
   selectedSession: ProjectSession | null;
@@ -75,6 +76,7 @@ interface ChatMessagesPaneProps {
 const ChatMessagesPane = memo(function ChatMessagesPane({
   scrollContainerRef,
   onWheel,
+  onTouchStart,
   onTouchMove,
   isLoadingSessionMessages,
   chatMessages,
@@ -164,6 +166,7 @@ const ChatMessagesPane = memo(function ChatMessagesPane({
     <div
       ref={scrollContainerRef}
       onWheel={onWheel}
+      onTouchStart={onTouchStart}
       onTouchMove={onTouchMove}
       className={`relative flex-1 space-y-3 overflow-y-auto overflow-x-hidden px-0 sm:space-y-4 sm:px-4 pt-3 sm:pt-4 ${
         hasActivityIndicator ? 'pb-12 sm:pb-14' : 'pb-3 sm:pb-4'
