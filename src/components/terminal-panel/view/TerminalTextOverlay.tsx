@@ -65,7 +65,7 @@ export default function TerminalTextOverlay({ sessionId, tab, onSendToChat, onCl
   }, [onClose]);
 
   return (
-    <div className="absolute inset-0 z-30 flex flex-col bg-gray-950/95">
+    <div className="absolute inset-0 z-30 flex flex-col bg-gray-950">
       <div className="flex shrink-0 items-center gap-1 border-b border-gray-700 px-2 py-1.5 text-xs">
         <span className="min-w-0 flex-1 truncate text-gray-400">
           {t('terminalPanel.overlay.hint', { defaultValue: 'Select text, then send it to the chat or copy it.' })}
