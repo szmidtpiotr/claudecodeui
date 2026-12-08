@@ -32,6 +32,7 @@ import {
   sendToParentSession,
   type ReportDelivery,
 } from '@/modules/providers/services/derived-sessions.service.js';
+import { captureTerminalTab, listTerminalTabs } from '@/modules/websocket/index.js';
 
 import { MAX_SESSION_MESSAGE_LENGTH } from '../../../../../shared/derivedSessionReport.js';
 
@@ -43,6 +44,7 @@ export const DERIVED_SESSIONS_ALLOWED_TOOLS = [
   `mcp__${DERIVED_SESSIONS_SERVER_NAME}__send_to_derived_session`,
   `mcp__${DERIVED_SESSIONS_SERVER_NAME}__archive_sessions`,
   `mcp__${DERIVED_SESSIONS_SERVER_NAME}__archive_this_session`,
+  `mcp__${DERIVED_SESSIONS_SERVER_NAME}__read_terminal`,
 ];
 /** Only for runs in a session that has a parent. */
 export const SEND_TO_PARENT_TOOL = `mcp__${DERIVED_SESSIONS_SERVER_NAME}__send_to_parent_session`;
@@ -78,9 +80,21 @@ export type DerivedSessionsContext = {
    * is registered only when it is set. Undefined = look it up now.
    */
   parentSessionId?: string | null;
+  /** Reads the terminal tabs beside the chat (tmux); defaults to shell-terminal-tabs.service. Test seam. */
+  terminalReader?: TerminalReader;
   /** Test seam. */
   getSessionMessages?: (sessionId: string, options: { dir?: string }) => Promise<TranscriptMessageLike[]>;
 };
+
+export type TerminalReader = {
+  list(sessionId: string): Array<{ tab: number; cwd: string }>;
+  capture(sessionId: string, tab: number, lines: number): string | null;
+};
+
+const defaultTerminalReader: TerminalReader = { list: listTerminalTabs, capture: captureTerminalTab };
+
+const READ_TERMINAL_DEFAULT_LINES = 200;
+const READ_TERMINAL_MAX_LINES = 2000;
 
 const text = (value: unknown, isError = false): ToolResult => ({
   content: [{ type: 'text', text: typeof value === 'string' ? value : JSON.stringify(value, null, 2) }],
@@ -324,12 +338,42 @@ export function createDerivedSessionHandlers(context: DerivedSessionsContext) {
     });
   }
 
+  /**
+   * The screen and recent lines of the terminal tabs the user opened beside
+   * this conversation. Read only: the agent never types into them.
+   */
+  async function readTerminal(args: { tab?: number; lines?: number }): Promise<ToolResult> {
+    const currentSessionId = context.getCurrentSessionId();
+    if (!currentSessionId) {
+      return text('The current session has no id yet.', true);
+    }
+    const reader = context.terminalReader ?? defaultTerminalReader;
+    const tabs = reader.list(currentSessionId);
+    if (tabs.length === 0) {
+      return text('The user has no terminal tabs open in this conversation.');
+    }
+    const lines = Math.min(
+      READ_TERMINAL_MAX_LINES,
+      Math.max(1, Math.floor(args.lines ?? READ_TERMINAL_DEFAULT_LINES) || READ_TERMINAL_DEFAULT_LINES),
+    );
+    const selected = args.tab === undefined ? tabs : tabs.filter((entry) => entry.tab === args.tab);
+    if (selected.length === 0) {
+      return text(`Terminal ${args.tab} is not open. Open tabs: ${tabs.map((entry) => entry.tab).join(', ')}.`, true);
+    }
+    const sections = selected.map(({ tab, cwd }) => {
+      const screen = reader.capture(currentSessionId, tab, lines);
+      return `=== Terminal ${tab} (cwd: ${cwd}) ===\n${screen ?? '(this tab was just closed)'}`;
+    });
+    return text(sections.join('\n\n'));
+  }
+
   return {
     archiveSessions,
     archiveThisSession,
     createDerivedSession,
     getDerivedSessionStatus,
     listDerivedSessions: listDerived,
+    readTerminal,
     sendToDerivedSession: sendToDerived,
     sendToParentSession: sendToParent,
   };
@@ -426,6 +470,20 @@ export function buildDerivedSessionsTools(
           + 'close this session, e.g. "zapisz sesję i zarchiwizuj się". It can be restored from the archive list.',
         {},
         async () => handlers.archiveThisSession(),
+      ),
+      tool(
+        'read_terminal',
+        'Read the screen and the last lines of the terminal tabs the user opened beside this conversation (plain bash '
+          + 'shells in the chat\'s terminal panel). Use it when the user asks you to check, look at or read the terminal, '
+          + 'e.g. "sprawdź terminal" or "check the terminal", typically after running a command you suggested. '
+          + 'Without arguments it returns every tab; `tab` picks one. Read only: you cannot type into the terminal.',
+        {
+          tab: z.number().int().min(1).max(99).optional().describe('Tab number as shown in the panel (1, 2, 3…); all tabs when omitted.'),
+          lines: z.number().int().min(1).max(READ_TERMINAL_MAX_LINES).optional()
+            .describe(`How many lines back to read per tab (default ${READ_TERMINAL_DEFAULT_LINES}).`),
+        },
+        async (args) => handlers.readTerminal(args),
+        { annotations: { readOnlyHint: true } },
       ),
     ...parentTools,
   ];

@@ -626,3 +626,51 @@ test('archive_this_session archives the own session only when the turn completes
     assert.equal(finishTurnArchive('stopped', true), false, 'the dropped request does not come back');
   });
 });
+
+test('read_terminal reads the tabs of the current conversation, all or one', async () => {
+  const captured: Array<{ sessionId: string; tab: number; lines: number }> = [];
+  const terminalReader = {
+    list: (sessionId: string) => (sessionId === 'conv' ? [{ tab: 1, cwd: '/p' }, { tab: 2, cwd: '/p/sub' }] : []),
+    capture: (sessionId: string, tab: number, lines: number) => {
+      captured.push({ sessionId, tab, lines });
+      return tab === 1 ? '$ echo one\none' : '$ make\nerror: two';
+    },
+  };
+  const handlers = createDerivedSessionHandlers({ getCurrentSessionId: () => 'conv', parentOptions: {}, userId: null, terminalReader });
+
+  const all = (await handlers.readTerminal({})).content[0].text;
+  const first = all.indexOf('=== Terminal 1 (cwd: /p) ===');
+  const second = all.indexOf('=== Terminal 2 (cwd: /p/sub) ===');
+  assert.ok(first >= 0 && second > first, all);
+  assert.ok(all.indexOf('one') > first && all.indexOf('error: two') > second);
+  assert.deepEqual(captured.map((c) => c.lines), [200, 200]);
+
+  const only = (await handlers.readTerminal({ tab: 2, lines: 50 })).content[0].text;
+  assert.ok(only.includes('=== Terminal 2 (cwd: /p/sub) ==='));
+  assert.ok(!only.includes('Terminal 1'));
+  assert.equal(captured.at(-1)?.lines, 50);
+
+  const missing = await handlers.readTerminal({ tab: 5 });
+  assert.equal(missing.isError, true);
+  assert.match(missing.content[0].text, /1, 2/);
+});
+
+test('read_terminal says when there are no tabs or no conversation id yet', async () => {
+  const terminalReader = { list: () => [], capture: () => null };
+  const none = await createDerivedSessionHandlers({ getCurrentSessionId: () => 'conv', parentOptions: {}, userId: null, terminalReader })
+    .readTerminal({});
+  assert.equal(none.content[0].text, 'The user has no terminal tabs open in this conversation.');
+
+  const noId = await createDerivedSessionHandlers({ getCurrentSessionId: () => null, parentOptions: {}, userId: null, terminalReader })
+    .readTerminal({});
+  assert.equal(noId.isError, true);
+  assert.equal(noId.content[0].text, 'The current session has no id yet.');
+});
+
+test('read_terminal is a read-only tool every run may use', () => {
+  assert.ok(derivedSessionsAllowedTools(false).includes('mcp__derived-sessions__read_terminal'));
+  const definition = buildDerivedSessionsTools({ getCurrentSessionId: () => null, parentOptions: {}, userId: null, parentSessionId: null })
+    .find((entry) => entry.name === 'read_terminal');
+  assert.ok(definition);
+  assert.equal(definition.annotations?.readOnlyHint, true);
+});

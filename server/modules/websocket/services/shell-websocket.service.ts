@@ -35,6 +35,11 @@ import {
   tmuxSessionName,
   trackNewSessionClient,
 } from '@/modules/websocket/services/shell-tmux.service.js';
+import {
+  parseTabParams,
+  terminalTabName,
+  terminalTabShellCommand,
+} from '@/modules/websocket/services/shell-terminal-tabs.service.js';
 
 type ShellIncomingMessage = {
   type?: string;
@@ -48,6 +53,8 @@ type ShellIncomingMessage = {
   initialCommand?: string;
   isPlainShell?: boolean;
   chatRunOptions?: unknown;
+  /** Set for a terminal tab beside the chat: a plain login shell in tmux, tied to the conversation. */
+  terminalTab?: unknown;
 };
 
 type PtySessionEntry = {
@@ -452,11 +459,199 @@ export function handleShellConnection(
     }
   };
 
+  /**
+   * Spawns the pty of this connection (a shell, or a tmux client) and relays
+   * its output to the websocket; the input/resize messages below write to it.
+   */
+  const startShellProcess = (options: {
+    shell: string;
+    args: string[];
+    cwd: string;
+    cols: number;
+    rows: number;
+    sessionEnv: Record<string, string>;
+    entry: Pick<PtySessionEntry, 'projectPath' | 'sessionId' | 'derivedToolsSessionId'>;
+  }): void => {
+    const spawned = pty.spawn(options.shell, options.args, {
+      name: 'xterm-256color',
+      cols: options.cols,
+      rows: options.rows,
+      cwd: options.cwd,
+      env: {
+        ...process.env,
+        TERM: 'xterm-256color',
+        ...options.sessionEnv,
+      },
+    });
+    shellProcess = spawned;
+
+    ptySessionsMap.set(ptySessionKey as string, {
+      pty: spawned,
+      ws,
+      buffer: [],
+      timeoutId: null,
+      ...options.entry,
+      startedAt: Date.now(),
+    });
+
+    spawned.onData((chunk) => {
+      if (!ptySessionKey) {
+        return;
+      }
+
+      const session = ptySessionsMap.get(ptySessionKey);
+      if (!session) {
+        return;
+      }
+
+      if (session.buffer.length < 5000) {
+        session.buffer.push(chunk);
+      } else {
+        session.buffer.shift();
+        session.buffer.push(chunk);
+      }
+
+      if (session.ws && session.ws.readyState === WebSocket.OPEN) {
+        let outputData = chunk;
+        const cleanChunk = dependencies.stripAnsiSequences(chunk);
+        urlDetectionBuffer = `${urlDetectionBuffer}${cleanChunk}`.slice(-SHELL_URL_PARSE_BUFFER_LIMIT);
+
+        outputData = outputData.replace(
+          /OPEN_URL:\s*(https?:\/\/[^\s\x1b\x07]+)/g,
+          '[INFO] Opening in browser: $1'
+        );
+
+        const emitAuthUrl = (detectedUrl: string, autoOpen = false) => {
+          const normalizedUrl = dependencies.normalizeDetectedUrl(detectedUrl);
+          if (!normalizedUrl) {
+            return;
+          }
+
+          const isNewUrl = !announcedAuthUrls.has(normalizedUrl);
+          if (isNewUrl) {
+            announcedAuthUrls.add(normalizedUrl);
+            session.ws?.send(
+              JSON.stringify({
+                type: 'auth_url',
+                url: normalizedUrl,
+                autoOpen,
+              })
+            );
+          }
+        };
+
+        const normalizedDetectedUrls = dependencies.extractUrlsFromText(urlDetectionBuffer)
+          .map((url) => dependencies.normalizeDetectedUrl(url))
+          .filter((url): url is string => Boolean(url));
+
+        const dedupedDetectedUrls = Array.from(new Set(normalizedDetectedUrls)).filter(
+          (url, _, urls) =>
+            !urls.some((otherUrl) => otherUrl !== url && otherUrl.startsWith(url))
+        );
+
+        dedupedDetectedUrls.forEach((url) => emitAuthUrl(url, false));
+
+        if (
+          dependencies.shouldAutoOpenUrlFromOutput(cleanChunk) &&
+          dedupedDetectedUrls.length > 0
+        ) {
+          const bestUrl = dedupedDetectedUrls.reduce((longest, current) =>
+            current.length > longest.length ? current : longest
+          );
+          emitAuthUrl(bestUrl, true);
+        }
+
+        session.ws.send(
+          JSON.stringify({
+            type: 'output',
+            data: outputData,
+          })
+        );
+      }
+    });
+
+    spawned.onExit((exitCode) => {
+      if (!ptySessionKey) {
+        return;
+      }
+
+      const session = ptySessionsMap.get(ptySessionKey);
+      if (session && session.ws && session.ws.readyState === WebSocket.OPEN) {
+        session.ws.send(
+          JSON.stringify({
+            type: 'output',
+            data: `\r\n\x1b[33mProcess exited with code ${exitCode.exitCode}${
+              exitCode.signal != null ? ` (${exitCode.signal})` : ''
+            }\x1b[0m\r\n`,
+          })
+        );
+      }
+
+      if (session?.timeoutId) {
+        clearTimeout(session.timeoutId);
+      }
+
+      ptySessionsMap.delete(ptySessionKey);
+      shellProcess = null;
+    });
+  };
+
   ws.on('message', async (rawMessage) => {
     try {
       const data = parseShellMessage(rawMessage);
       if (!data?.type) {
         throw new Error('Invalid websocket payload');
+      }
+
+      if (data.type === 'init' && data.terminalTab !== undefined) {
+        // A terminal tab beside the chat: a login bash in its own tmux session.
+        // No CLI, so no conversation watching, derived tools or "outdated" check.
+        const tabRequest = data.terminalTab as { sessionId?: unknown; tab?: unknown } | null;
+        const tabParams = tabRequest && typeof tabRequest === 'object'
+          ? parseTabParams(tabRequest.sessionId, tabRequest.tab)
+          : null;
+        if (!tabParams || tabParams.tab === null) {
+          ws.send(JSON.stringify({ type: 'error', message: 'Invalid terminal tab' }));
+          return;
+        }
+        if (!isTmuxEnabled()) {
+          ws.send(JSON.stringify({ type: 'error', message: 'Terminal tabs need tmux' }));
+          return;
+        }
+
+        const projectPath = readString(data.projectPath, process.cwd());
+        const resolvedProjectPath = path.resolve(projectPath);
+        try {
+          if (!fs.statSync(resolvedProjectPath).isDirectory()) {
+            throw new Error('Not a directory');
+          }
+        } catch {
+          ws.send(JSON.stringify({ type: 'error', message: 'Invalid project path' }));
+          return;
+        }
+
+        urlDetectionBuffer = '';
+        announcedAuthUrls.clear();
+        tmuxName = terminalTabName(tabParams.sessionId, tabParams.tab);
+        // Unique per connection: each websocket gets its own tmux client.
+        ptySessionKey = `${projectPath}_${tmuxName}#${Date.now()}-${Math.random().toString(36).slice(2)}`;
+
+        startShellProcess({
+          shell: 'tmux',
+          args: buildTmuxClientArgs({
+            name: tmuxName,
+            cwd: resolvedProjectPath,
+            command: terminalTabShellCommand(process.env),
+            env: {},
+            cleanEnv: true,
+          }),
+          cwd: resolvedProjectPath,
+          cols: readNumber(data.cols, 80),
+          rows: readNumber(data.rows, 24),
+          sessionEnv: {},
+          entry: { projectPath, sessionId: tabParams.sessionId, derivedToolsSessionId: null },
+        });
+        return;
       }
 
       if (data.type === 'init') {
@@ -633,129 +828,19 @@ export function handleShellConnection(
         const termCols = readNumber(data.cols, 80);
         const termRows = readNumber(data.rows, 24);
 
-        shellProcess = pty.spawn(shell, shellArgs, {
-          name: 'xterm-256color',
+        startShellProcess({
+          shell,
+          args: shellArgs,
+          cwd: resolvedProjectPath,
           cols: termCols,
           rows: termRows,
-          cwd: resolvedProjectPath,
-          env: {
-            ...process.env,
-            TERM: 'xterm-256color',
-            ...sessionEnv,
+          sessionEnv,
+          entry: {
+            projectPath,
+            sessionId,
+            // tmux clients come and go; the tmux session itself is checked instead.
+            derivedToolsSessionId: claudeFlags && !tmuxName ? claudeConversationId : null,
           },
-        });
-
-        ptySessionsMap.set(ptySessionKey, {
-          pty: shellProcess,
-          ws,
-          buffer: [],
-          timeoutId: null,
-          projectPath,
-          sessionId,
-          // tmux clients come and go; the tmux session itself is checked instead.
-          derivedToolsSessionId: claudeFlags && !tmuxName ? claudeConversationId : null,
-          startedAt: Date.now(),
-        });
-
-        shellProcess.onData((chunk) => {
-          if (!ptySessionKey) {
-            return;
-          }
-
-          const session = ptySessionsMap.get(ptySessionKey);
-          if (!session) {
-            return;
-          }
-
-          if (session.buffer.length < 5000) {
-            session.buffer.push(chunk);
-          } else {
-            session.buffer.shift();
-            session.buffer.push(chunk);
-          }
-
-          if (session.ws && session.ws.readyState === WebSocket.OPEN) {
-            let outputData = chunk;
-            const cleanChunk = dependencies.stripAnsiSequences(chunk);
-            urlDetectionBuffer = `${urlDetectionBuffer}${cleanChunk}`.slice(-SHELL_URL_PARSE_BUFFER_LIMIT);
-
-            outputData = outputData.replace(
-              /OPEN_URL:\s*(https?:\/\/[^\s\x1b\x07]+)/g,
-              '[INFO] Opening in browser: $1'
-            );
-
-            const emitAuthUrl = (detectedUrl: string, autoOpen = false) => {
-              const normalizedUrl = dependencies.normalizeDetectedUrl(detectedUrl);
-              if (!normalizedUrl) {
-                return;
-              }
-
-              const isNewUrl = !announcedAuthUrls.has(normalizedUrl);
-              if (isNewUrl) {
-                announcedAuthUrls.add(normalizedUrl);
-                session.ws?.send(
-                  JSON.stringify({
-                    type: 'auth_url',
-                    url: normalizedUrl,
-                    autoOpen,
-                  })
-                );
-              }
-            };
-
-            const normalizedDetectedUrls = dependencies.extractUrlsFromText(urlDetectionBuffer)
-              .map((url) => dependencies.normalizeDetectedUrl(url))
-              .filter((url): url is string => Boolean(url));
-
-            const dedupedDetectedUrls = Array.from(new Set(normalizedDetectedUrls)).filter(
-              (url, _, urls) =>
-                !urls.some((otherUrl) => otherUrl !== url && otherUrl.startsWith(url))
-            );
-
-            dedupedDetectedUrls.forEach((url) => emitAuthUrl(url, false));
-
-            if (
-              dependencies.shouldAutoOpenUrlFromOutput(cleanChunk) &&
-              dedupedDetectedUrls.length > 0
-            ) {
-              const bestUrl = dedupedDetectedUrls.reduce((longest, current) =>
-                current.length > longest.length ? current : longest
-              );
-              emitAuthUrl(bestUrl, true);
-            }
-
-            session.ws.send(
-              JSON.stringify({
-                type: 'output',
-                data: outputData,
-              })
-            );
-          }
-        });
-
-        shellProcess.onExit((exitCode) => {
-          if (!ptySessionKey) {
-            return;
-          }
-
-          const session = ptySessionsMap.get(ptySessionKey);
-          if (session && session.ws && session.ws.readyState === WebSocket.OPEN) {
-            session.ws.send(
-              JSON.stringify({
-                type: 'output',
-                data: `\r\n\x1b[33mProcess exited with code ${exitCode.exitCode}${
-                  exitCode.signal != null ? ` (${exitCode.signal})` : ''
-                }\x1b[0m\r\n`,
-              })
-            );
-          }
-
-          if (session?.timeoutId) {
-            clearTimeout(session.timeoutId);
-          }
-
-          ptySessionsMap.delete(ptySessionKey);
-          shellProcess = null;
         });
 
         if (tmuxName) {

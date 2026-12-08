@@ -1,0 +1,250 @@
+import { execFileSync } from 'node:child_process';
+
+import { TMUX_SOCKET, hasTmuxSession } from '@/modules/websocket/services/shell-tmux.service.js';
+
+/**
+ * Terminal tabs beside the chat: plain login shells, each in its own tmux
+ * session on the shared `-L ccui` socket, tied to one conversation. The name
+ * is readable (no hash) so the tabs of a conversation can be listed by
+ * prefix, and starts with `ccui-` so the idle reaper of shell-tmux.service
+ * closes tabs nobody used for 12 hours.
+ */
+
+export const TERMINAL_TAB_PREFIX = 'ccui-term-';
+
+const SESSION_ID_PATTERN = /^[a-zA-Z0-9_.\-:]+$/;
+const MIN_TAB = 1;
+const MAX_TAB = 99;
+const DEFAULT_LINES = 200;
+const MIN_LINES = 1;
+const MAX_LINES = 2000;
+const MAX_INSERT_LENGTH = 4000;
+// Control characters other than tab: a line break, but also Ctrl-O or an
+// escape sequence, would make bash run or rewrite the line.
+const CONTROL_CHARACTERS = /[\x00-\x08\x0a-\x1f\x7f-\x9f]/;
+
+function isValidSessionId(value: unknown): value is string {
+  return typeof value === 'string' && SESSION_ID_PATTERN.test(value);
+}
+
+function isValidTab(value: unknown): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value >= MIN_TAB && value <= MAX_TAB;
+}
+
+/** tmux turns '.' and ':' in session names into '_'; name the tab the way tmux will store it. */
+function tmuxSafeId(sessionId: string): string {
+  return sessionId.replace(/[.:]/g, '_');
+}
+
+function tabPrefix(sessionId: string): string {
+  return `${TERMINAL_TAB_PREFIX}${tmuxSafeId(sessionId)}-`;
+}
+
+export function terminalTabName(sessionId: string, tab: number): string {
+  if (!isValidSessionId(sessionId)) {
+    throw new Error('Invalid conversation id for a terminal tab');
+  }
+  if (!isValidTab(tab)) {
+    throw new Error('Invalid terminal tab number');
+  }
+  return `${tabPrefix(sessionId)}${tab}`;
+}
+
+/** Reads a whole decimal number from a route/query value; null when it is anything else. */
+function parseWholeNumber(value: unknown): number | null {
+  if (typeof value === 'number') {
+    return Number.isInteger(value) ? value : null;
+  }
+  if (typeof value === 'string' && /^\d{1,6}$/.test(value)) {
+    return Number(value);
+  }
+  return null;
+}
+
+/**
+ * Validates the parameters of a terminal-tab request. `tab` is optional
+ * (null when absent); `lines` defaults to 200 and is clamped to 1-2000.
+ * Returns null when any present value is malformed.
+ */
+export function parseTabParams(
+  sessionId: unknown,
+  tab?: unknown,
+  lines?: unknown
+): { sessionId: string; tab: number | null; lines: number } | null {
+  if (!isValidSessionId(sessionId)) {
+    return null;
+  }
+
+  let tabNumber: number | null = null;
+  if (tab !== undefined && tab !== null && tab !== '') {
+    tabNumber = parseWholeNumber(tab);
+    if (!isValidTab(tabNumber)) {
+      return null;
+    }
+  }
+
+  let lineCount = DEFAULT_LINES;
+  if (lines !== undefined && lines !== null && lines !== '') {
+    const parsed = parseWholeNumber(lines);
+    if (parsed === null) {
+      return null;
+    }
+    lineCount = Math.min(MAX_LINES, Math.max(MIN_LINES, parsed));
+  }
+
+  return { sessionId, tab: tabNumber, lines: lineCount };
+}
+
+/** Picks the tabs of one conversation from `list-sessions -F '#{session_name}\t#{pane_current_path}'`. */
+export function parseTerminalTabListing(listing: string, sessionId: string): Array<{ tab: number; cwd: string }> {
+  const prefix = tabPrefix(sessionId);
+  const tabs: Array<{ tab: number; cwd: string }> = [];
+
+  for (const line of listing.split('\n')) {
+    const separator = line.indexOf('\t');
+    const name = separator >= 0 ? line.slice(0, separator) : line;
+    const cwd = separator >= 0 ? line.slice(separator + 1).trim() : '';
+    if (!name.startsWith(prefix)) {
+      continue;
+    }
+    const rest = name.slice(prefix.length);
+    if (!/^\d{1,2}$/.test(rest)) {
+      continue; // a tab of another conversation whose id starts with this one
+    }
+    const tab = Number(rest);
+    if (isValidTab(tab)) {
+      tabs.push({ tab, cwd });
+    }
+  }
+
+  return tabs.sort((a, b) => a.tab - b.tab);
+}
+
+function shellQuote(value: string): string {
+  return `'${value.replace(/'/g, `'\\''`)}'`;
+}
+
+/**
+ * The command a tab's tmux session runs: a login bash with a clean
+ * environment. What the terminal shows can reach the model (read_terminal),
+ * so the server's own variables (tokens, keys) are not passed on.
+ */
+export function terminalTabShellCommand(env: NodeJS.ProcessEnv): string {
+  const vars: Array<[string, string | undefined]> = [
+    ['HOME', env.HOME],
+    ['USER', env.USER],
+    ['LOGNAME', env.LOGNAME ?? env.USER],
+    ['SHELL', env.SHELL || '/bin/bash'],
+    ['PATH', env.PATH || '/usr/local/bin:/usr/bin:/bin'],
+    ['LANG', env.LANG],
+    ['TERM', 'tmux-256color'],
+    ['COLORTERM', 'truecolor'],
+  ];
+
+  const assignments = vars
+    .filter((entry): entry is [string, string] => typeof entry[1] === 'string' && entry[1] !== '')
+    .map(([name, value]) => `${name}=${shellQuote(value)}`);
+
+  return ['env', '-i', ...assignments, 'bash', '-l'].join(' ');
+}
+
+/** The smallest tab number from 1 up that is not taken. */
+export function nextFreeTab(tabs: number[]): number {
+  const taken = new Set(tabs);
+  let tab = MIN_TAB;
+  while (taken.has(tab)) {
+    tab += 1;
+  }
+  return tab;
+}
+
+function tmux(args: string[]): string {
+  return execFileSync('tmux', ['-L', TMUX_SOCKET, ...args], {
+    stdio: ['ignore', 'pipe', 'ignore'],
+    timeout: 2000,
+  }).toString();
+}
+
+/** The open tabs of a conversation; empty when there are none or no tmux server runs. */
+export function listTerminalTabs(sessionId: string): Array<{ tab: number; cwd: string }> {
+  if (!isValidSessionId(sessionId)) {
+    return [];
+  }
+  try {
+    return parseTerminalTabListing(tmux(['list-sessions', '-F', '#{session_name}\t#{pane_current_path}']), sessionId);
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Plain text (no colour codes) of a tab: the screen plus history, up to
+ * `lines` lines back, wrapped lines joined. Null when the tab does not exist.
+ */
+export function captureTerminalTab(sessionId: string, tab: number, lines: number): string | null {
+  let name: string;
+  try {
+    name = terminalTabName(sessionId, tab);
+  } catch {
+    return null;
+  }
+  if (!hasTmuxSession(name)) {
+    return null;
+  }
+  const count = Math.min(MAX_LINES, Math.max(MIN_LINES, Math.floor(lines) || DEFAULT_LINES));
+  try {
+    const text = tmux(['capture-pane', '-p', '-J', '-S', `-${count}`, '-t', `=${name}:`]);
+    return text.replace(/\s+$/, '');
+  } catch {
+    return null;
+  }
+}
+
+/** One line of at most 4000 characters with no control character except tab. */
+export function isInsertableText(text: unknown): text is string {
+  return typeof text === 'string'
+    && text.length > 0
+    && text.length <= MAX_INSERT_LENGTH
+    && !CONTROL_CHARACTERS.test(text);
+}
+
+/**
+ * Types `text` into a tab without pressing Enter, so nothing runs until the
+ * user presses it. Refuses anything but one line of printable text.
+ */
+export function insertIntoTerminalTab(sessionId: string, tab: number, text: string): boolean {
+  if (!isInsertableText(text)) {
+    return false;
+  }
+  let name: string;
+  try {
+    name = terminalTabName(sessionId, tab);
+  } catch {
+    return false;
+  }
+  if (!hasTmuxSession(name)) {
+    return false;
+  }
+  try {
+    tmux(['send-keys', '-t', `=${name}:`, '-l', '--', text]);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Closes a tab (kills its tmux session). */
+export function killTerminalTab(sessionId: string, tab: number): boolean {
+  let name: string;
+  try {
+    name = terminalTabName(sessionId, tab);
+  } catch {
+    return false;
+  }
+  try {
+    tmux(['kill-session', '-t', `=${name}`]);
+    return true;
+  } catch {
+    return false;
+  }
+}

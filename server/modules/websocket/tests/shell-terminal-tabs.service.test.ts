@@ -1,0 +1,118 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+
+// buildTmuxClientArgs writes the tmux config under HOME and re-reads it on the
+// tmux socket: point both away from the real ones before the module loads.
+process.env.HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'ccui-term-tabs-'));
+process.env.SHELL_TMUX_SOCKET = `ccui-test-${process.pid}`;
+
+const {
+  TERMINAL_TAB_PREFIX,
+  isInsertableText,
+  nextFreeTab,
+  parseTabParams,
+  parseTerminalTabListing,
+  terminalTabName,
+  terminalTabShellCommand,
+} = await import('@/modules/websocket/services/shell-terminal-tabs.service.js');
+const { buildTmuxClientArgs } = await import('@/modules/websocket/services/shell-tmux.service.js');
+
+test('names a terminal tab after its conversation and number, under the ccui- prefix', () => {
+  assert.equal(terminalTabName('abc-1', 2), 'ccui-term-abc-1-2');
+  assert.ok(TERMINAL_TAB_PREFIX.startsWith('ccui-'));
+});
+
+test('refuses a conversation id with a slash and tab numbers outside 1-99', () => {
+  assert.throws(() => terminalTabName('a/b', 1));
+  assert.throws(() => terminalTabName('abc', 0));
+  assert.throws(() => terminalTabName('abc', 100));
+  assert.throws(() => terminalTabName('abc', 1.5));
+});
+
+test('parses route parameters, clamping lines to 1-2000 and defaulting to 200', () => {
+  assert.deepEqual(parseTabParams('s1', '3', '5000'), { sessionId: 's1', tab: 3, lines: 2000 });
+  assert.deepEqual(parseTabParams('s1', undefined, undefined), { sessionId: 's1', tab: null, lines: 200 });
+  assert.deepEqual(parseTabParams('s1', 2, '0'), { sessionId: 's1', tab: 2, lines: 1 });
+});
+
+test('rejects bad route parameters', () => {
+  assert.equal(parseTabParams('../x', '1'), null);
+  assert.equal(parseTabParams('s1', 'abc'), null);
+  assert.equal(parseTabParams('s1', '0'), null);
+  assert.equal(parseTabParams('s1', '100'), null);
+  assert.equal(parseTabParams(undefined, '1'), null);
+  assert.equal(parseTabParams('s1', '1', 'many'), null);
+});
+
+test('lists only the tabs of the given conversation, sorted by number', () => {
+  const listing = 'ccui-term-s1-2\t/a\nccui-term-s1-1\t/b\nccui-term-s10-1\t/c\nccui-abcdef\t/d\n';
+  assert.deepEqual(parseTerminalTabListing(listing, 's1'), [
+    { tab: 1, cwd: '/b' },
+    { tab: 2, cwd: '/a' },
+  ]);
+});
+
+test('does not take tabs of a conversation whose id extends this one', () => {
+  const listing = 'ccui-term-s1-2-1\t/x\nccui-term-s1-3\t/y\n';
+  assert.deepEqual(parseTerminalTabListing(listing, 's1'), [{ tab: 3, cwd: '/y' }]);
+});
+
+test('starts the tab shell with a clean, quoted environment', () => {
+  const command = terminalTabShellCommand({
+    HOME: '/h',
+    USER: 'u',
+    PATH: "/b'x",
+    LANG: 'pl_PL.UTF-8',
+    SECRET: 's',
+  });
+  assert.ok(command.startsWith('env -i '));
+  assert.ok(command.includes("PATH='/b'\\''x'"), command);
+  assert.ok(command.includes("HOME='/h'"));
+  assert.ok(command.includes("TERM='tmux-256color'"));
+  assert.ok(command.includes("COLORTERM='truecolor'"));
+  assert.ok(command.endsWith('bash -l'));
+  assert.ok(!command.includes('SECRET'));
+});
+
+test('picks the smallest free tab number', () => {
+  assert.equal(nextFreeTab([1, 2, 4]), 3);
+  assert.equal(nextFreeTab([]), 1);
+  assert.equal(nextFreeTab([2, 3]), 1);
+});
+
+test('a clean-environment tmux client passes only the given variables', () => {
+  const args = buildTmuxClientArgs({
+    name: 'ccui-term-s-1',
+    cwd: '/p',
+    command: 'bash -l',
+    env: { A: '1' },
+    cleanEnv: true,
+  });
+  assert.ok(!args.some((arg) => arg.startsWith('PATH=')));
+  const envArgs = args.flatMap((arg, i) => (args[i - 1] === '-e' ? [arg] : []));
+  assert.deepEqual(envArgs, ['A=1']);
+  assert.equal(args.at(-1), 'bash -l');
+});
+
+test('a regular tmux client still passes the server environment', () => {
+  const args = buildTmuxClientArgs({ name: 'ccui-x', cwd: '/p', command: 'claude', env: {} });
+  assert.ok(args.some((arg) => arg.startsWith('PATH=')));
+});
+
+test('only one line of printable text may be typed into a tab', () => {
+  assert.equal(isInsertableText('git status --short'), true);
+  assert.equal(isInsertableText('printf "a\tb"'), true);
+  assert.equal(isInsertableText('ls\tx'), true); // tab only completes
+  assert.equal(isInsertableText('a\nb'), false);
+  assert.equal(isInsertableText('ls\r'), false);
+  assert.equal(isInsertableText('echo hi\x0f'), false); // Ctrl-O runs the line in bash
+  assert.equal(isInsertableText('x\x1b[A'), false);
+  assert.equal(isInsertableText('x\x7f'), false);
+  assert.equal(isInsertableText('x\u009b'), false);
+  assert.equal(isInsertableText(''), false);
+  assert.equal(isInsertableText('x'.repeat(4001)), false);
+  assert.equal(isInsertableText(42), false);
+});
