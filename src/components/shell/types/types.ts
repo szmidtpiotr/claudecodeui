@@ -76,6 +76,8 @@ export type UseShellRuntimeOptions = {
   isPlainShell: boolean;
   /** Set: connect to this terminal-panel tab instead of the conversation's CLI. */
   terminalTab?: TerminalTabRef | null;
+  /** Receives `{type:'error'}` messages of a terminal-panel tab. */
+  onServerErrorRef?: MutableRefObject<((message: string) => void) | null>;
   minimal: boolean;
   autoConnect: boolean;
   isRestarting: boolean;

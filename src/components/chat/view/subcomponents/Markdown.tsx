@@ -14,7 +14,7 @@ import PathLink from '../../../file-actions/PathLink';
 import { parsePathRef } from '../../../file-actions/pathRefs';
 import { useTerminalSessionId } from '../../../terminal-panel/TerminalSessionContext';
 import { sendCommandToTerminal } from '../../../../utils/chatBridge';
-import { commandFromBlock, isRunnableCommand } from '../../utils/runnableCommand';
+import { canRunInTerminal as canRunBlockInTerminal, commandFromBlock } from '../../utils/runnableCommand';
 
 type MarkdownProps = {
   children: React.ReactNode;
@@ -61,7 +61,7 @@ const CodeBlock = ({ node, inline, className, children, ...props }: CodeBlockPro
   const language = match ? match[1] : 'text';
   // "▶" types a one-line shell command into the terminal panel (no Enter);
   // a conversation without an id has no terminal tabs yet.
-  const canRunInTerminal = Boolean(terminalSessionId) && isRunnableCommand(match?.[1], raw);
+  const canRunInTerminal = canRunBlockInTerminal(terminalSessionId, match?.[1], raw);
 
   return (
     <div className="group relative my-2">

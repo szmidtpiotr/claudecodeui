@@ -29,9 +29,10 @@ type TabShellProps = {
   isActive: boolean;
   onSelectionChange: (tab: number, text: string) => void;
   onLongPress: () => void;
+  onError: (message: string) => void;
 };
 
-function TabShell({ selectedProject, sessionId, tab, isActive, onSelectionChange, onLongPress }: TabShellProps) {
+function TabShell({ selectedProject, sessionId, tab, isActive, onSelectionChange, onLongPress, onError }: TabShellProps) {
   const terminalTab = useMemo(() => ({ sessionId, tab }), [sessionId, tab]);
   const handleSelection = useCallback((text: string) => onSelectionChange(tab, text), [onSelectionChange, tab]);
 
@@ -79,6 +80,7 @@ function TabShell({ selectedProject, sessionId, tab, isActive, onSelectionChange
         autoConnect
         isActive={isActive}
         onSelectionChange={handleSelection}
+        onServerError={onError}
       />
     </div>
   );
@@ -267,6 +269,7 @@ export default function TerminalPanel({ panel, selectedProject, isMobile, isVisi
               isActive={isVisible && tab === activeTab}
               onSelectionChange={handleSelectionChange}
               onLongPress={openOverlay}
+              onError={panel.setError}
             />
           ))
         )}

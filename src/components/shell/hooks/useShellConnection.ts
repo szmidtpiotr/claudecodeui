@@ -23,6 +23,7 @@ type UseShellConnectionOptions = {
   initialCommandRef: MutableRefObject<string | null | undefined>;
   isPlainShellRef: MutableRefObject<boolean>;
   terminalTabRef?: MutableRefObject<TerminalTabRef | null | undefined>;
+  onServerErrorRef?: MutableRefObject<((message: string) => void) | null>;
   onProcessCompleteRef: MutableRefObject<((exitCode: number) => void) | null | undefined>;
   isInitialized: boolean;
   autoConnect: boolean;
@@ -58,6 +59,7 @@ export function useShellConnection({
   initialCommandRef,
   isPlainShellRef,
   terminalTabRef,
+  onServerErrorRef,
   onProcessCompleteRef,
   isInitialized,
   autoConnect,
@@ -116,6 +118,13 @@ export function useShellConnection({
         return;
       }
 
+      // Only terminal-panel tabs report errors this way (bad tab, no tmux).
+      if (message.type === 'error' && terminalTabRef?.current) {
+        const text = typeof message.message === 'string' ? message.message : 'Terminal error';
+        onServerErrorRef?.current?.(text);
+        return;
+      }
+
       if (message.type === 'terminal-outdated') {
         const reasons = Array.isArray(message.reasons)
           ? message.reasons.filter((reason): reason is string => typeof reason === 'string')
@@ -148,7 +157,7 @@ export function useShellConnection({
         }
       }
     },
-    [handleProcessCompletion, onOutputRef, setAuthUrl, terminalRef],
+    [handleProcessCompletion, onOutputRef, onServerErrorRef, setAuthUrl, terminalRef, terminalTabRef],
   );
 
   const connectWebSocket = useCallback(

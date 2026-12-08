@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { commandFromBlock, isRunnableCommand } from './runnableCommand';
+import { canRunInTerminal, commandFromBlock, isRunnableCommand } from './runnableCommand';
 
 test('one-line shell commands are runnable', () => {
   assert.equal(isRunnableCommand('bash', 'ls -la'), true);
@@ -30,4 +30,12 @@ test('commandFromBlock trims and drops the console prompt', () => {
   assert.equal(commandFromBlock('console', '$ npm test\n'), 'npm test');
   assert.equal(commandFromBlock('bash', '  ls -la\n'), 'ls -la');
   assert.equal(commandFromBlock('bash', '$ ls'), '$ ls');
+});
+
+test('a conversation without an id gets no run button', () => {
+  assert.equal(canRunInTerminal(null, 'bash', 'ls\n'), false);
+  assert.equal(canRunInTerminal('', 'bash', 'ls\n'), false);
+  assert.equal(canRunInTerminal(undefined, undefined, 'ls'), false);
+  assert.equal(canRunInTerminal('abc-123', 'bash', 'ls\n'), true);
+  assert.equal(canRunInTerminal('abc-123', 'bash', 'a\nb'), false);
 });

@@ -20,3 +20,10 @@ export const commandFromBlock = (language: string | undefined, raw: string): str
   }
   return command;
 };
+
+/** "▶" is shown only for a runnable block in a conversation that has an id. */
+export const canRunInTerminal = (
+  sessionId: string | null | undefined,
+  language: string | undefined,
+  raw: string,
+): boolean => Boolean(sessionId) && isRunnableCommand(language, raw);

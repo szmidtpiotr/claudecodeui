@@ -41,6 +41,8 @@ type ShellProps = {
   terminalTab?: TerminalTabRef | null;
   /** Called with the terminal's selected text whenever the selection changes. */
   onSelectionChange?: (text: string) => void;
+  /** Error messages the server sends for a terminal-panel tab. */
+  onServerError?: (message: string) => void;
   onProcessComplete?: ((exitCode: number) => void) | null;
   minimal?: boolean;
   autoConnect?: boolean;
@@ -54,6 +56,7 @@ export default function Shell({
   isPlainShell = false,
   terminalTab = null,
   onSelectionChange,
+  onServerError,
   onProcessComplete = null,
   minimal = false,
   autoConnect = false,
@@ -99,6 +102,8 @@ export default function Shell({
   const [isUploadingImages, setIsUploadingImages] = useState(false);
   const [imageError, setImageError] = useState<string | null>(null);
   const onImageFilesRef = useRef<((files: File[]) => void) | null>(null);
+  const onServerErrorRef = useRef<((message: string) => void) | null>(onServerError ?? null);
+  onServerErrorRef.current = onServerError ?? null;
   const desktopFileInputRef = useRef<HTMLInputElement>(null);
 
   const {
@@ -125,6 +130,7 @@ export default function Shell({
     initialCommand,
     isPlainShell,
     terminalTab,
+    onServerErrorRef,
     minimal,
     autoConnect,
     isRestarting,

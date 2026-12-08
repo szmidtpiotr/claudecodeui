@@ -68,11 +68,14 @@ export default function MainContentHeader({
           >
             <button
               type="button"
-              onClick={terminalPanelToggle.onToggle}
-              disabled={!terminalPanelToggle.isAvailable}
+              onClick={() => {
+                if (terminalPanelToggle.isAvailable) terminalPanelToggle.onToggle();
+              }}
+              // aria-disabled, not disabled: a disabled button gets no hover, so no tooltip.
+              aria-disabled={!terminalPanelToggle.isAvailable}
               aria-pressed={terminalPanelToggle.isOpen}
               aria-label={t('terminalPanel.toggle', { defaultValue: 'Terminal beside the chat' })}
-              className={`flex h-7 w-7 flex-shrink-0 items-center justify-center rounded-md transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
+              className={`flex h-7 w-7 flex-shrink-0 items-center justify-center rounded-md transition-colors aria-disabled:cursor-not-allowed aria-disabled:opacity-40 ${
                 terminalPanelToggle.isOpen
                   ? 'bg-primary/15 text-primary'
                   : 'text-muted-foreground hover:bg-accent hover:text-foreground'
