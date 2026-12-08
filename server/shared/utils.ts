@@ -1215,11 +1215,65 @@ export function isClaudeNonTurnMessageRow(row: AnyRecord): boolean {
 const MAX_REPORTED_CLAUDE_CONTEXT_WINDOWS = 1000;
 
 /**
- * Windows the Claude SDK reported per provider session id. Process memory on
- * purpose: after a restart the counter falls back to CONTEXT_WINDOW until the
- * session's next turn reports again.
+ * Windows the Claude SDK reported, per provider session id and per model id.
+ * Kept in a small JSON file beside the database so a restart does not drop
+ * every session back to CONTEXT_WINDOW (a 1M conversation would then read as
+ * nearly full). The per-model entry covers sessions that have not run since.
  */
 const reportedClaudeContextWindows = new Map<string, number>();
+const reportedClaudeModelContextWindows = new Map<string, number>();
+let contextWindowsLoaded = false;
+let contextWindowsSaveTimer: ReturnType<typeof setTimeout> | null = null;
+
+function contextWindowsFile(): string {
+  if (process.env.CLAUDE_CONTEXT_WINDOWS_FILE) {
+    return process.env.CLAUDE_CONTEXT_WINDOWS_FILE;
+  }
+  const dir = process.env.DATABASE_PATH
+    ? path.dirname(process.env.DATABASE_PATH)
+    : path.join(os.homedir(), '.cloudcli');
+  return path.join(dir, 'claude-context-windows.json');
+}
+
+function ensureContextWindowsLoaded(): void {
+  if (contextWindowsLoaded) {
+    return;
+  }
+  contextWindowsLoaded = true;
+  try {
+    const saved = JSON.parse(fs.readFileSync(contextWindowsFile(), 'utf8')) as AnyRecord;
+    for (const [key, value] of Object.entries((saved.sessions ?? {}) as AnyRecord)) {
+      if (readPositiveNumber(value) > 0) reportedClaudeContextWindows.set(key, Number(value));
+    }
+    for (const [key, value] of Object.entries((saved.models ?? {}) as AnyRecord)) {
+      if (readPositiveNumber(value) > 0) reportedClaudeModelContextWindows.set(key, Number(value));
+    }
+  } catch {
+    // No file yet, or unreadable: start empty.
+  }
+}
+
+function scheduleContextWindowsSave(): void {
+  if (contextWindowsSaveTimer) {
+    return;
+  }
+  contextWindowsSaveTimer = setTimeout(() => {
+    contextWindowsSaveTimer = null;
+    const body = JSON.stringify({
+      sessions: Object.fromEntries(reportedClaudeContextWindows),
+      models: Object.fromEntries(reportedClaudeModelContextWindows),
+    });
+    writeFile(contextWindowsFile(), body).catch(() => {
+      // Best effort: the next turn reports the window again.
+    });
+  }, 2000);
+  contextWindowsSaveTimer.unref?.();
+}
+
+/** A model id without the CLI's variant suffix, e.g. `claude-opus-5-5[1m]` → `claude-opus-5-5`. */
+function baseClaudeModelId(model: string): string {
+  return model.replace(/\[[^\]]*\]$/, '');
+}
 
 function readPositiveNumber(value: unknown): number {
   const parsed = Number(value);
@@ -1271,23 +1325,105 @@ export function readReportedClaudeContextWindow(sdkMessage: unknown, mainModel: 
  * non-numeric values are ignored so a build that reports no window never
  * overwrites one that did.
  */
-export function rememberClaudeContextWindow(providerSessionId: string | null | undefined, contextWindow: number): void {
-  if (!providerSessionId || !(readPositiveNumber(contextWindow) > 0)) {
+export function rememberClaudeContextWindow(
+  providerSessionId: string | null | undefined,
+  contextWindow: number,
+  model?: string | null,
+): void {
+  if (!(readPositiveNumber(contextWindow) > 0)) {
     return;
   }
+  ensureContextWindowsLoaded();
 
-  // Re-insert so the most recently reported sessions are the last evicted.
-  reportedClaudeContextWindows.delete(providerSessionId);
-  reportedClaudeContextWindows.set(providerSessionId, contextWindow);
-  if (reportedClaudeContextWindows.size > MAX_REPORTED_CLAUDE_CONTEXT_WINDOWS) {
-    const oldestSessionId = reportedClaudeContextWindows.keys().next().value;
-    if (oldestSessionId !== undefined) {
-      reportedClaudeContextWindows.delete(oldestSessionId);
+  if (model && model !== '<synthetic>') {
+    reportedClaudeModelContextWindows.set(baseClaudeModelId(model), contextWindow);
+  }
+  if (providerSessionId) {
+    // Re-insert so the most recently reported sessions are the last evicted.
+    reportedClaudeContextWindows.delete(providerSessionId);
+    reportedClaudeContextWindows.set(providerSessionId, contextWindow);
+    if (reportedClaudeContextWindows.size > MAX_REPORTED_CLAUDE_CONTEXT_WINDOWS) {
+      const oldestSessionId = reportedClaudeContextWindows.keys().next().value;
+      if (oldestSessionId !== undefined) {
+        reportedClaudeContextWindows.delete(oldestSessionId);
+      }
     }
   }
+  if (providerSessionId || model) {
+    scheduleContextWindowsSave();
+  }
+}
+
+/** The last window reported for a model (any session), or undefined. */
+export function getClaudeModelContextWindow(model: string | null | undefined): number | undefined {
+  if (!model) {
+    return undefined;
+  }
+  ensureContextWindowsLoaded();
+  return reportedClaudeModelContextWindows.get(baseClaudeModelId(model));
+}
+
+/** The largest window a Claude model offers; used when a context outgrew the fallback. */
+const LARGEST_CLAUDE_CONTEXT_WINDOW = 1_000_000;
+
+/**
+ * Builds the context budget from one main-thread assistant row's `usage`.
+ *
+ * The context the model saw on that API call is everything it read plus what
+ * it wrote: `input_tokens` (the uncached tail, often a handful of tokens),
+ * `cache_creation_input_tokens`, `cache_read_input_tokens` and
+ * `output_tokens`. Counting only input + output reads a 100K conversation as a
+ * few hundred tokens. A `result` row's usage must not be fed here: it sums
+ * every API call of the turn and would read far above the window.
+ *
+ * Without a reported window, a context larger than the fallback can only come
+ * from a 1M model, so that window is assumed instead of showing over 100%.
+ */
+export function buildClaudeContextBudget(
+  usage: unknown,
+  reportedContextWindow?: number | null,
+): AnyRecord | null {
+  if (!usage || typeof usage !== 'object') {
+    return null;
+  }
+  const u = usage as AnyRecord;
+  const inputTokens = readPositiveNumber(u.input_tokens ?? u.inputTokens);
+  const cacheCreationTokens = readPositiveNumber(u.cache_creation_input_tokens ?? u.cacheCreationInputTokens);
+  const cacheReadTokens = readPositiveNumber(u.cache_read_input_tokens ?? u.cacheReadInputTokens);
+  const outputTokens = readPositiveNumber(u.output_tokens ?? u.outputTokens);
+  const used = inputTokens + cacheCreationTokens + cacheReadTokens + outputTokens;
+  if (used <= 0) {
+    return null;
+  }
+
+  const hasReportedWindow = readPositiveNumber(reportedContextWindow) > 0;
+  let total = resolveClaudeContextWindow(reportedContextWindow);
+  if (!hasReportedWindow && used > total) {
+    total = Math.max(total, LARGEST_CLAUDE_CONTEXT_WINDOW);
+  }
+
+  return {
+    used,
+    total,
+    inputTokens,
+    outputTokens,
+    cacheReadTokens,
+    cacheCreationTokens,
+    windowReported: hasReportedWindow,
+    breakdown: {
+      input: inputTokens,
+      cacheRead: cacheReadTokens,
+      cacheCreation: cacheCreationTokens,
+      output: outputTokens,
+    },
+  };
 }
 
 /** The last window reported for the session, or undefined when none was. */
 export function getReportedClaudeContextWindow(providerSessionId: string | null | undefined): number | undefined {
-  return providerSessionId ? reportedClaudeContextWindows.get(providerSessionId) : undefined;
+  if (!providerSessionId) {
+    return undefined;
+  }
+  ensureContextWindowsLoaded();
+  return reportedClaudeContextWindows.get(providerSessionId);
 }

@@ -44,7 +44,9 @@ import {
   releaseShellReports,
 } from './modules/providers/index.js';
 import {
+  buildClaudeContextBudget,
   createNormalizedMessage,
+  getClaudeModelContextWindow,
   getReportedClaudeContextWindow,
   readReportedClaudeContextWindow,
   rememberClaudeContextWindow,
@@ -653,72 +655,6 @@ function transformMessage(sdkMessage) {
   return sdkMessage;
 }
 
-function readNumber(value) {
-  const parsed = Number(value);
-  return Number.isFinite(parsed) ? parsed : 0;
-}
-
-/**
- * Extracts token usage from SDK messages.
- * Prefers per-step `message.usage` (Claude message payload), then falls back
- * to result-level usage/modelUsage for compatibility across SDK versions.
- * @param {Object} sdkMessage - SDK stream message
- * @param {number|null} [reportedContextWindow] - SDK-reported window for the session's model
- * @returns {Object|null} Token budget object or null
- */
-function extractTokenBudget(sdkMessage, reportedContextWindow) {
-  if (!sdkMessage || typeof sdkMessage !== 'object') {
-    return null;
-  }
-
-  const messageUsage = sdkMessage.message?.usage || sdkMessage.usage;
-  if (messageUsage && typeof messageUsage === 'object') {
-    const inputTokens = readNumber(messageUsage.input_tokens ?? messageUsage.inputTokens);
-    const outputTokens = readNumber(messageUsage.output_tokens ?? messageUsage.outputTokens);
-    const totalUsed = inputTokens + outputTokens;
-    const contextWindow = resolveClaudeContextWindow(reportedContextWindow);
-
-    return {
-      used: totalUsed,
-      total: contextWindow,
-      inputTokens,
-      outputTokens,
-      breakdown: {
-        input: inputTokens,
-        output: outputTokens,
-      },
-    };
-  }
-
-  if (!sdkMessage.modelUsage || typeof sdkMessage.modelUsage !== 'object') {
-    return null;
-  }
-
-  // Fallback for older SDK messages with only modelUsage
-  const modelKey = Object.keys(sdkMessage.modelUsage)[0];
-  const modelData = sdkMessage.modelUsage[modelKey];
-
-  if (!modelData || typeof modelData !== 'object') {
-    return null;
-  }
-
-  const inputTokens = readNumber(modelData.cumulativeInputTokens ?? modelData.inputTokens);
-  const outputTokens = readNumber(modelData.cumulativeOutputTokens ?? modelData.outputTokens);
-  const totalUsed = inputTokens + outputTokens;
-  const contextWindow = resolveClaudeContextWindow(reportedContextWindow);
-
-  return {
-    used: totalUsed,
-    total: contextWindow,
-    inputTokens,
-    outputTokens,
-    breakdown: {
-      input: inputTokens,
-      output: outputTokens,
-    },
-  };
-}
-
 /**
  * Handles image processing for SDK queries
  * Saves base64 images to temporary files and returns modified prompt with file paths
@@ -1270,6 +1206,8 @@ async function queryClaudeSDK(command, options = {}, ws) {
     // thread's assistant rows name, used to pick the right modelUsage entry.
     let reportedContextWindow = getReportedClaudeContextWindow(sessionId) ?? null;
     let mainThreadModel = null;
+    // Usage of the latest main-thread API call: the context the model holds.
+    let lastContextUsage = null;
     for await (const message of queryInstance) {
       if (
         message.type === 'assistant'
@@ -1278,6 +1216,16 @@ async function queryClaudeSDK(command, options = {}, ws) {
         && message.message.model !== '<synthetic>'
       ) {
         mainThreadModel = message.message.model;
+        // The context the main thread holds is this API call's usage; send it
+        // as it arrives so the counter moves during long, tool-heavy turns.
+        const budget = buildClaudeContextBudget(
+          message.message.usage,
+          reportedContextWindow ?? getClaudeModelContextWindow(mainThreadModel),
+        );
+        if (budget) {
+          lastContextUsage = message.message.usage;
+          ws.send(createNormalizedMessage({ kind: 'status', text: 'token_budget', tokenBudget: budget, sessionId: capturedSessionId || message.session_id || sessionId || null, provider: 'claude' }));
+        }
       }
 
       // A new turn started on this process (a steered message's follow-up, a
@@ -1368,6 +1316,8 @@ async function queryClaudeSDK(command, options = {}, ws) {
       // Track compaction so the result's high token count doesn't stay pinned at 100%
       if (message.type === 'system' && message.subtype === 'status' && message.status === 'compacting') {
         compactionOccurred = true;
+        // The pre-compaction usage no longer describes the context.
+        lastContextUsage = null;
       }
 
       // Extract and send token budget updates from result messages
@@ -1384,16 +1334,18 @@ async function queryClaudeSDK(command, options = {}, ws) {
         const turnContextWindow = readReportedClaudeContextWindow(message, mainThreadModel);
         if (turnContextWindow) {
           reportedContextWindow = turnContextWindow;
-          rememberClaudeContextWindow(message.session_id || capturedSessionId, turnContextWindow);
+          rememberClaudeContextWindow(message.session_id || capturedSessionId, turnContextWindow, mainThreadModel);
         }
-        const tokenBudgetData = extractTokenBudget(message, reportedContextWindow);
-        if (tokenBudgetData) {
-          // After compaction the result shows the tokens used TO DO the compaction (all
-          // old context as input), which reads as 100%.  Send used:0 so the indicator
-          // resets; the accurate new context size appears after the next user turn.
-          const budgetToSend = compactionOccurred
-            ? { used: 0, total: tokenBudgetData.total }
-            : tokenBudgetData;
+        // The result's own usage sums every API call of the turn, so it is not
+        // the context size. Re-send the last main-thread reading now that the
+        // turn reported the model's real window. After a compaction with no
+        // reading since, send used:0 so the bar resets until the next turn.
+        const tokenBudgetData = lastContextUsage
+          ? buildClaudeContextBudget(lastContextUsage, reportedContextWindow)
+          : null;
+        if (tokenBudgetData || compactionOccurred) {
+          const budgetToSend = tokenBudgetData
+            ?? { used: 0, total: resolveClaudeContextWindow(reportedContextWindow), windowReported: Boolean(reportedContextWindow) };
           ws.send(createNormalizedMessage({ kind: 'status', text: 'token_budget', tokenBudget: budgetToSend, sessionId: capturedSessionId || sessionId || null, provider: 'claude' }));
         }
       }

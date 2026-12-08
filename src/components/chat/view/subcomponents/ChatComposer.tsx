@@ -29,7 +29,6 @@ import type { PendingSteer } from '../../hooks/useSteeredMessages';
 import { EffortSelector, type EffortLevel } from './EffortSelector';
 import ModelSelector from './ModelSelector';
 import ContextUsagePill from './ContextUsagePill';
-import TokenUsageSummary from './TokenUsageSummary';
 import {
   PromptInput,
   PromptInputHeader,
@@ -316,10 +315,9 @@ const ChatComposer = memo(function ChatComposer({
           how much context is left, so token and context usage stay visible below it. */}
       {hasQuestionPanel && (
         <div className="mx-auto flex max-w-4xl items-center justify-end gap-2">
-          <TokenUsageSummary usage={tokenBudget} />
           <ContextUsagePill
-            used={(tokenBudget?.used as number) || 0}
-            total={(tokenBudget?.total as number) || parseInt(import.meta.env.VITE_CONTEXT_WINDOW) || 160000}
+            budget={tokenBudget}
+            fallbackTotal={parseInt(import.meta.env.VITE_CONTEXT_WINDOW) || 160000}
             provider={provider as string}
             onOpenSettings={onOpenSettings}
           />
@@ -616,8 +614,6 @@ const ChatComposer = memo(function ChatComposer({
               catalogOptions={modelCatalogOptions}
             />
 
-            <TokenUsageSummary usage={tokenBudget} />
-
             <PromptInputButton
               tooltip={{ content: t('input.showAllCommands') }}
               onClick={onToggleCommandMenu}
@@ -646,8 +642,8 @@ const ChatComposer = memo(function ChatComposer({
           </PromptInputTools>
 
           <ContextUsagePill
-            used={(tokenBudget?.used as number) || 0}
-            total={(tokenBudget?.total as number) || parseInt(import.meta.env.VITE_CONTEXT_WINDOW) || 160000}
+            budget={tokenBudget}
+            fallbackTotal={parseInt(import.meta.env.VITE_CONTEXT_WINDOW) || 160000}
             provider={provider as string}
             onOpenSettings={onOpenSettings}
           />
