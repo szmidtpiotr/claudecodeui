@@ -21,6 +21,7 @@ const {
   parseTabParams,
   parseTerminalTabListing,
   terminalTabName,
+  terminalTabClientEnv,
   terminalTabShellCommand,
 } = await import('@/modules/websocket/services/shell-terminal-tabs.service.js');
 const { buildTmuxAttachArgs, buildTmuxClientArgs } = await import('@/modules/websocket/services/shell-tmux.service.js');
@@ -170,4 +171,17 @@ test('a hidden tab reporting a tiny size does not shrink the shared tmux window'
   assert.equal(isUsableTabSize(120, 4), false);
   assert.equal(isUsableTabSize(0, 0), false);
   assert.equal(isUsableTabSize(Number.NaN, 24), false);
+});
+
+test('the tmux client of a tab gets a minimal environment, so a tmux server it starts holds no secrets', () => {
+  const env = terminalTabClientEnv({
+    HOME: '/h', USER: 'u', LOGNAME: 'u', PATH: '/bin', LANG: 'pl_PL.UTF-8', SHELL: '/bin/bash',
+    TERM: 'dumb', API_TOKEN: 'secret', DATABASE_PATH: '/x',
+  });
+  assert.deepEqual(env, {
+    HOME: '/h', USER: 'u', LOGNAME: 'u', PATH: '/bin', LANG: 'pl_PL.UTF-8', SHELL: '/bin/bash', TERM: 'xterm-256color',
+  });
+  // tmux finds its socket directory through TMUX_TMPDIR: keep it when set.
+  assert.equal(terminalTabClientEnv({ HOME: '/h', TMUX_TMPDIR: '/run/t' }).TMUX_TMPDIR, '/run/t');
+  assert.equal(terminalTabClientEnv({ HOME: '/h' }).USER, undefined);
 });

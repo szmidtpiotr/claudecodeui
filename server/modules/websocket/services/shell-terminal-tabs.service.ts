@@ -195,6 +195,23 @@ export function terminalTabShellCommand(env: NodeJS.ProcessEnv): string {
   return ['env', '-i', ...assignments, 'bash', '-l'].join(' ');
 }
 
+/**
+ * Environment of the tmux client process of a tab. A tmux server started by
+ * that client copies it into its global environment, so it gets only what a
+ * login needs (plus TMUX_TMPDIR, where tmux looks for its socket).
+ */
+export function terminalTabClientEnv(env: NodeJS.ProcessEnv): Record<string, string> {
+  const result: Record<string, string> = {};
+  for (const name of ['HOME', 'USER', 'LOGNAME', 'PATH', 'LANG', 'SHELL', 'TMUX_TMPDIR']) {
+    const value = env[name];
+    if (typeof value === 'string' && value !== '') {
+      result[name] = value;
+    }
+  }
+  result.TERM = 'xterm-256color';
+  return result;
+}
+
 /** The smallest tab number from 1 up that is not taken. */
 export function nextFreeTab(tabs: number[]): number {
   const taken = new Set(tabs);

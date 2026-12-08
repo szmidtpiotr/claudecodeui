@@ -40,6 +40,7 @@ import {
   isUsableTabSize,
   parseTerminalTabInit,
   TERMINAL_TAB_EXITED,
+  terminalTabClientEnv,
   terminalTabName,
   terminalTabShellCommand,
 } from '@/modules/websocket/services/shell-terminal-tabs.service.js';
@@ -485,6 +486,8 @@ export function handleShellConnection(
     rows: number;
     sessionEnv: Record<string, string>;
     entry: Pick<PtySessionEntry, 'projectPath' | 'sessionId' | 'derivedToolsSessionId'>;
+    /** The whole environment of the spawned process; default: this process's plus sessionEnv. */
+    env?: Record<string, string>;
     /** Replaces the "Process exited" line (terminal tabs: tell the client the tab is gone). */
     onExited?: () => void;
   }): void => {
@@ -493,7 +496,7 @@ export function handleShellConnection(
       cols: options.cols,
       rows: options.rows,
       cwd: options.cwd,
-      env: {
+      env: options.env ?? {
         ...process.env,
         TERM: 'xterm-256color',
         ...options.sessionEnv,
@@ -683,6 +686,8 @@ export function handleShellConnection(
           cols: tabCols,
           rows: tabRows,
           sessionEnv: {},
+          // A tmux server first started by this client must not hold this server's secrets.
+          env: terminalTabClientEnv(process.env),
           entry: { projectPath, sessionId: tabParams.sessionId, derivedToolsSessionId: null },
           // The tmux client ends when the shell exits or the tab is killed.
           onExited: () => sendTerminalTabExited(tab),
