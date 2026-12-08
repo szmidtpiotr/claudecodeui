@@ -4,6 +4,7 @@ import type { FitAddon } from '@xterm/addon-fit';
 import type { Terminal } from '@xterm/xterm';
 
 import type { Project, ProjectSession } from '../../../types/app';
+import type { TerminalTabRef } from '../types/types';
 import { TERMINAL_INIT_DELAY_MS } from '../constants/constants';
 import { readChatRunOptions } from '../utils/chatRunOptions';
 import { claimLink, openableLink, openInNewTab } from '../utils/openLink';
@@ -21,6 +22,7 @@ type UseShellConnectionOptions = {
   selectedSessionRef: MutableRefObject<ProjectSession | null | undefined>;
   initialCommandRef: MutableRefObject<string | null | undefined>;
   isPlainShellRef: MutableRefObject<boolean>;
+  terminalTabRef?: MutableRefObject<TerminalTabRef | null | undefined>;
   onProcessCompleteRef: MutableRefObject<((exitCode: number) => void) | null | undefined>;
   isInitialized: boolean;
   autoConnect: boolean;
@@ -55,6 +57,7 @@ export function useShellConnection({
   selectedSessionRef,
   initialCommandRef,
   isPlainShellRef,
+  terminalTabRef,
   onProcessCompleteRef,
   isInitialized,
   autoConnect,
@@ -203,6 +206,19 @@ export function useShellConnection({
 
             currentFitAddon.fit();
 
+            const terminalTab = terminalTabRef?.current;
+            if (terminalTab) {
+              // A terminal-panel tab: plain bash in tmux, no CLI, no provider.
+              sendSocketMessage(socket, {
+                type: 'init',
+                projectPath: currentProject.fullPath || currentProject.path || '',
+                cols: currentTerminal.cols,
+                rows: currentTerminal.rows,
+                terminalTab: { sessionId: terminalTab.sessionId, tab: terminalTab.tab },
+              });
+              return;
+            }
+
             const sessionId = isPlainShellRef.current ? null : selectedSessionRef.current?.id || null;
             sendSocketMessage(socket, {
               type: 'init',
@@ -264,6 +280,7 @@ export function useShellConnection({
       selectedSessionRef,
       setAuthUrl,
       terminalRef,
+      terminalTabRef,
       wsRef,
     ],
   );

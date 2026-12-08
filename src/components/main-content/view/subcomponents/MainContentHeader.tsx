@@ -1,5 +1,10 @@
 import { useCallback, useRef, useState, useEffect } from 'react';
+import { SquareTerminal } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
+
+import { Tooltip } from '../../../../shared/view/ui';
 import type { MainContentHeaderProps } from '../../types/types';
+
 import MobileMenuButton from './MobileMenuButton';
 import MainContentTabSwitcher from './MainContentTabSwitcher';
 import MainContentTitle from './MainContentTitle';
@@ -14,7 +19,9 @@ export default function MainContentHeader({
   isMobile,
   onMenuClick,
   onRenameSession,
+  terminalPanelToggle,
 }: MainContentHeaderProps) {
+  const { t } = useTranslation('chat');
   const scrollRef = useRef<HTMLDivElement>(null);
   const [canScrollLeft, setCanScrollLeft] = useState(false);
   const [canScrollRight, setCanScrollRight] = useState(false);
@@ -49,6 +56,32 @@ export default function MainContentHeader({
           />
           <MainContentConnectionStatus />
         </div>
+
+        {terminalPanelToggle && activeTab === 'chat' && (
+          <Tooltip
+            content={
+              terminalPanelToggle.isAvailable
+                ? t('terminalPanel.toggle', { defaultValue: 'Terminal beside the chat' })
+                : t('terminalPanel.sendMessageFirst', { defaultValue: 'Send a message first' })
+            }
+            position="bottom"
+          >
+            <button
+              type="button"
+              onClick={terminalPanelToggle.onToggle}
+              disabled={!terminalPanelToggle.isAvailable}
+              aria-pressed={terminalPanelToggle.isOpen}
+              aria-label={t('terminalPanel.toggle', { defaultValue: 'Terminal beside the chat' })}
+              className={`flex h-7 w-7 flex-shrink-0 items-center justify-center rounded-md transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
+                terminalPanelToggle.isOpen
+                  ? 'bg-primary/15 text-primary'
+                  : 'text-muted-foreground hover:bg-accent hover:text-foreground'
+              }`}
+            >
+              <SquareTerminal className="h-4 w-4" />
+            </button>
+          </Tooltip>
+        )}
 
         <div className="relative min-w-0 flex-shrink overflow-hidden sm:flex-shrink-0">
           {canScrollLeft && (

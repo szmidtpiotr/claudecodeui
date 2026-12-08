@@ -4,6 +4,7 @@ import { Loader2, Paperclip } from 'lucide-react';
 
 import '@xterm/xterm/css/xterm.css';
 import type { Project, ProjectSession } from '../../../types/app';
+import type { TerminalTabRef } from '../types/types';
 import {
   PROMPT_BUFFER_SCAN_LINES,
   PROMPT_DEBOUNCE_MS,
@@ -36,6 +37,8 @@ type ShellProps = {
   selectedSession?: ProjectSession | null;
   initialCommand?: string | null;
   isPlainShell?: boolean;
+  /** Set: a plain bash tab of the terminal panel beside the chat. */
+  terminalTab?: TerminalTabRef | null;
   onProcessComplete?: ((exitCode: number) => void) | null;
   minimal?: boolean;
   autoConnect?: boolean;
@@ -47,6 +50,7 @@ export default function Shell({
   selectedSession = null,
   initialCommand = null,
   isPlainShell = false,
+  terminalTab = null,
   onProcessComplete = null,
   minimal = false,
   autoConnect = false,
@@ -117,6 +121,7 @@ export default function Shell({
     selectedSession,
     initialCommand,
     isPlainShell,
+    terminalTab,
     minimal,
     autoConnect,
     isRestarting,
@@ -129,7 +134,7 @@ export default function Shell({
   // A terminal CLI takes a file (image, text, anything) as a path: save the
   // files on the server and paste the paths, as dropping a file onto a desktop
   // terminal does.
-  const imageProjectId = !minimal && !isPlainShell ? selectedProject?.projectId : undefined;
+  const imageProjectId = !minimal && !isPlainShell && !terminalTab ? selectedProject?.projectId : undefined;
   const attachImages = useCallback(
     async (files: File[]) => {
       if (!imageProjectId || files.length === 0) {
@@ -396,7 +401,17 @@ export default function Shell({
     );
   }
 
-  const readyDescription = isPlainShell
+  const terminalTabDescription = terminalTab
+    ? t('shell.terminalTab.ready', {
+        tab: terminalTab.tab,
+        projectName: selectedProject.displayName,
+        defaultValue: 'Terminal {{tab}} in {{projectName}}',
+      })
+    : null;
+
+  const readyDescription = terminalTabDescription
+    ? terminalTabDescription
+    : isPlainShell
     ? t('shell.runCommand', {
         command: initialCommand || t('shell.defaultCommand'),
         projectName: selectedProject.displayName,
@@ -405,7 +420,9 @@ export default function Shell({
       ? t('shell.resumeSession', { displayName: sessionDisplayNameLong })
       : t('shell.startSession');
 
-  const connectingDescription = isPlainShell
+  const connectingDescription = terminalTabDescription
+    ? terminalTabDescription
+    : isPlainShell
     ? t('shell.runCommand', {
         command: initialCommand || t('shell.defaultCommand'),
         projectName: selectedProject.displayName,
@@ -421,7 +438,8 @@ export default function Shell({
       className="flex h-full w-full flex-col bg-gray-900"
       style={{ paddingBottom: keyboardInset }}
     >
-      <ShellHeader
+      {/* A terminal-panel tab has the panel's own tab bar instead. */}
+      {!terminalTab && <ShellHeader
         isConnected={isConnected}
         isInitialized={isInitialized}
         isRestarting={isRestarting}
@@ -437,7 +455,7 @@ export default function Shell({
         restartLabel={t('shell.actions.restart')}
         restartTitle={t('shell.actions.restartTitle')}
         disableRestart={isRestarting || isConnected}
-      />
+      />}
 
       {terminalOutdatedReasons.length > 0 && isConnected && (
         <div

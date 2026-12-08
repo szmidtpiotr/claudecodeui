@@ -6,6 +6,17 @@ import type { Project, ProjectSession } from '../../../types/app';
 
 export type AuthCopyStatus = 'idle' | 'copied' | 'failed';
 
+/** A plain bash tab of the terminal panel beside the chat (tmux, per conversation). */
+export type TerminalTabRef = { sessionId: string; tab: number };
+
+export type ShellTerminalTabInitMessage = {
+  type: 'init';
+  projectPath: string;
+  cols: number;
+  rows: number;
+  terminalTab: TerminalTabRef;
+};
+
 export type ShellInitMessage = {
   type: 'init';
   projectPath: string;
@@ -44,6 +55,7 @@ export type ShellRestartTerminalMessage = {
 export type ShellOutgoingMessage =
   | ShellRestartTerminalMessage
   | ShellInitMessage
+  | ShellTerminalTabInitMessage
   | ShellResizeMessage
   | ShellInputMessage
   | ShellScrollBottomMessage;
@@ -62,6 +74,8 @@ export type UseShellRuntimeOptions = {
   selectedSession: ProjectSession | null | undefined;
   initialCommand: string | null | undefined;
   isPlainShell: boolean;
+  /** Set: connect to this terminal-panel tab instead of the conversation's CLI. */
+  terminalTab?: TerminalTabRef | null;
   minimal: boolean;
   autoConnect: boolean;
   isRestarting: boolean;

@@ -309,6 +309,9 @@
       "placeholder": "Password",
       "submit": "Unlock",
       "cancel": "Cancel"
+    },
+    "terminalTab": {
+      "ready": "Terminal {{tab}} in {{projectName}}"
     }
   },
   "claudeStatus": {
@@ -382,5 +385,16 @@
     "preview": "Preview",
     "hide": "Hide",
     "remove": "Remove pasted text"
+  },
+  "terminalPanel": {
+    "toggle": "Terminal beside the chat",
+    "sendMessageFirst": "Send a message first",
+    "needsSession": "Send a message first: terminals belong to a conversation.",
+    "newTab": "New terminal",
+    "tabTitle": "Terminal {{tab}}",
+    "closeTab": "Close terminal {{tab}} (ends it)",
+    "hide": "Hide the terminal panel (terminals keep running)",
+    "backToChat": "Chat",
+    "resize": "Drag to resize"
   }
 }

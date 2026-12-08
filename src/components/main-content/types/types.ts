@@ -69,6 +69,15 @@ export type MainContentHeaderProps = {
   isMobile: boolean;
   onMenuClick: () => void;
   onRenameSession?: (sessionId: string, summary: string) => Promise<boolean>;
+  /** Button that shows or hides the terminal panel beside the chat. */
+  terminalPanelToggle?: TerminalPanelToggle;
+};
+
+export type TerminalPanelToggle = {
+  isOpen: boolean;
+  /** False before the conversation has an id (no first message yet). */
+  isAvailable: boolean;
+  onToggle: () => void;
 };
 
 export type MainContentStateViewProps = {

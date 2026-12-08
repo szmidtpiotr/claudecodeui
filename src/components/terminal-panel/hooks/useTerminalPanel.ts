@@ -1,0 +1,196 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import type { MouseEvent as ReactMouseEvent, RefObject } from 'react';
+
+import { closeTab as closeTabRequest, listTabs } from '../api/terminalTabsApi';
+import {
+  MAX_TERMINAL_TAB,
+  clampPanelWidth,
+  mergeTabs,
+  nextFreeTab,
+  readPanelPrefs,
+  writePanelPrefs,
+} from '../utils/terminalPanelState';
+
+/** Any part of the app can ask for the terminal panel to open. */
+export const TERMINAL_PANEL_OPEN_EVENT = 'ccui:terminal-panel-open';
+
+export const openTerminalPanel = (): void => {
+  window.dispatchEvent(new CustomEvent(TERMINAL_PANEL_OPEN_EVENT));
+};
+
+// The chat column keeps at least this much room while the panel is dragged.
+const MIN_CHAT_WIDTH = 200;
+
+export type TerminalPanelController = {
+  sessionId: string | null;
+  isOpen: boolean;
+  open: () => void;
+  close: () => void;
+  toggle: () => void;
+  width: number;
+  panelRef: RefObject<HTMLDivElement>;
+  startResize: (event: ReactMouseEvent<HTMLElement>) => void;
+  tabs: number[];
+  activeTab: number | null;
+  setActiveTab: (tab: number) => void;
+  addTab: () => Promise<number>;
+  closeTab: (tab: number) => Promise<void>;
+  error: string | null;
+  setError: (message: string | null) => void;
+};
+
+/**
+ * State of the terminal panel beside the chat: open/closed, width and the
+ * conversation's tabs. Tabs are tmux sessions on the server; closing the
+ * panel or switching conversation only detaches from them, the "×" of a tab
+ * is the one thing that ends one.
+ */
+export function useTerminalPanel(sessionId: string | null): TerminalPanelController {
+  const [prefs] = useState(readPanelPrefs);
+  const [isOpen, setIsOpen] = useState(prefs.open);
+  const [width, setWidth] = useState(prefs.width);
+  const [serverTabs, setServerTabs] = useState<number[]>([]);
+  const [localTabs, setLocalTabs] = useState<number[]>([]);
+  const [activeTab, setActiveTabState] = useState<number | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [isResizing, setIsResizing] = useState(false);
+  const panelRef = useRef<HTMLDivElement>(null);
+
+  const tabs = mergeTabs(serverTabs, localTabs);
+  const tabsRef = useRef(tabs);
+  tabsRef.current = tabs;
+  const sessionIdRef = useRef(sessionId);
+  sessionIdRef.current = sessionId;
+
+  useEffect(() => {
+    writePanelPrefs({ open: isOpen, width });
+  }, [isOpen, width]);
+
+  // Another conversation has its own tabs.
+  useEffect(() => {
+    setServerTabs([]);
+    setLocalTabs([]);
+    setActiveTabState(null);
+    setError(null);
+  }, [sessionId]);
+
+  useEffect(() => {
+    if (!isOpen || !sessionId) return undefined;
+    let cancelled = false;
+    listTabs(sessionId)
+      .then(({ tabs: listed }) => {
+        if (cancelled) return;
+        setServerTabs(listed.map((item) => item.tab));
+      })
+      .catch((err: unknown) => {
+        if (!cancelled) setError(err instanceof Error ? err.message : String(err));
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, sessionId]);
+
+  // Keep a valid tab selected as the list changes.
+  useEffect(() => {
+    if (tabs.length === 0) {
+      if (activeTab !== null) setActiveTabState(null);
+      return;
+    }
+    if (activeTab === null || !tabs.includes(activeTab)) {
+      setActiveTabState(tabs[0]);
+    }
+  }, [activeTab, tabs]);
+
+  const open = useCallback(() => setIsOpen(true), []);
+  const close = useCallback(() => setIsOpen(false), []);
+  const toggle = useCallback(() => setIsOpen((previous) => !previous), []);
+  const setActiveTab = useCallback((tab: number) => setActiveTabState(tab), []);
+
+  useEffect(() => {
+    const handleOpen = () => setIsOpen(true);
+    window.addEventListener(TERMINAL_PANEL_OPEN_EVENT, handleOpen);
+    return () => window.removeEventListener(TERMINAL_PANEL_OPEN_EVENT, handleOpen);
+  }, []);
+
+  // The tmux session is created by the server when the tab's terminal connects.
+  const addTab = useCallback(async (): Promise<number> => {
+    const tab = nextFreeTab(tabsRef.current);
+    if (tab > MAX_TERMINAL_TAB) {
+      throw new Error('Too many terminal tabs');
+    }
+    tabsRef.current = mergeTabs(tabsRef.current, [tab]);
+    setLocalTabs((previous) => mergeTabs(previous, [tab]));
+    setActiveTabState(tab);
+    setIsOpen(true);
+    return tab;
+  }, []);
+
+  const closeTab = useCallback(async (tab: number) => {
+    const currentSession = sessionIdRef.current;
+    const remaining = tabsRef.current.filter((item) => item !== tab);
+    setServerTabs((previous) => previous.filter((item) => item !== tab));
+    setLocalTabs((previous) => previous.filter((item) => item !== tab));
+    setActiveTabState((previous) => {
+      if (previous !== tab) return previous;
+      const index = tabsRef.current.indexOf(tab);
+      return remaining[Math.min(index, remaining.length - 1)] ?? null;
+    });
+    if (!currentSession) return;
+    try {
+      await closeTabRequest(currentSession, tab);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  }, []);
+
+  const startResize = useCallback((event: ReactMouseEvent<HTMLElement>) => {
+    event.preventDefault();
+    setIsResizing(true);
+  }, []);
+
+  useEffect(() => {
+    if (!isResizing) return undefined;
+
+    const handleMouseMove = (event: globalThis.MouseEvent) => {
+      const panel = panelRef.current;
+      const container = panel?.parentElement;
+      if (!panel || !container) return;
+      // The panel's right edge stays put; its left edge follows the pointer.
+      const panelRect = panel.getBoundingClientRect();
+      const containerRect = container.getBoundingClientRect();
+      // The panel may also shrink in layout (flex) when the file editor is open.
+      const next = Math.min(panelRect.right - event.clientX, containerRect.width - MIN_CHAT_WIDTH);
+      setWidth(clampPanelWidth(next));
+    };
+    const handleMouseUp = () => setIsResizing(false);
+
+    document.addEventListener('mousemove', handleMouseMove);
+    document.addEventListener('mouseup', handleMouseUp);
+    document.body.style.cursor = 'col-resize';
+    document.body.style.userSelect = 'none';
+    return () => {
+      document.removeEventListener('mousemove', handleMouseMove);
+      document.removeEventListener('mouseup', handleMouseUp);
+      document.body.style.cursor = '';
+      document.body.style.userSelect = '';
+    };
+  }, [isResizing]);
+
+  return {
+    sessionId,
+    isOpen,
+    open,
+    close,
+    toggle,
+    width,
+    panelRef,
+    startResize,
+    tabs,
+    activeTab,
+    setActiveTab,
+    addTab,
+    closeTab,
+    error,
+    setError,
+  };
+}

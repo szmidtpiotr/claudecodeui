@@ -17,6 +17,8 @@ import FolderBrowserHost from '../../file-actions/FolderBrowser';
 import { openFolderBrowser } from '../../file-actions/folderBrowserStore';
 import type { Project } from '../../../types/app';
 import { TaskMasterPanel } from '../../task-master';
+import { useTerminalPanel } from '../../terminal-panel/hooks/useTerminalPanel';
+import TerminalPanel from '../../terminal-panel/view/TerminalPanel';
 
 import MainContentHeader from './subcomponents/MainContentHeader';
 import MainContentStateView from './subcomponents/MainContentStateView';
@@ -64,6 +66,13 @@ function MainContent({
   const { tasksEnabled, isTaskMasterInstalled } = useTasksSettings() as TasksSettingsContextValue;
 
   const shouldShowTasksTab = Boolean(tasksEnabled && isTaskMasterInstalled);
+
+  // Terminal tabs belong to a conversation, so a new chat (no id yet) has none.
+  const terminalSessionId = selectedSession?.id ?? null;
+  const terminalPanel = useTerminalPanel(terminalSessionId);
+  const showTerminalPanel = terminalPanel.isOpen && activeTab === 'chat';
+  // A phone has no room for both: the panel takes the chat's place.
+  const terminalCoversChat = isMobile && showTerminalPanel;
 
   const {
     editingFile,
@@ -140,10 +149,15 @@ function MainContent({
         isMobile={isMobile}
         onMenuClick={onMenuClick}
         onRenameSession={onRenameSession}
+        terminalPanelToggle={{
+          isOpen: terminalPanel.isOpen,
+          isAvailable: Boolean(terminalSessionId),
+          onToggle: terminalPanel.toggle,
+        }}
       />
 
       <div className="flex min-h-0 flex-1 overflow-hidden">
-        <div className={`flex min-h-0 min-w-[200px] flex-col overflow-hidden ${editorExpanded ? 'hidden' : ''} flex-1`}>
+        <div className={`flex min-h-0 min-w-[200px] flex-col overflow-hidden ${editorExpanded || terminalCoversChat ? 'hidden' : ''} flex-1`}>
           <div className={`h-full ${activeTab === 'chat' ? 'block' : 'hidden'}`}>
             <ErrorBoundary showDetails>
               <ChatInterface
@@ -226,6 +240,13 @@ function MainContent({
             </div>
           )}
         </div>
+
+        <TerminalPanel
+          panel={terminalPanel}
+          selectedProject={selectedProject}
+          isMobile={isMobile}
+          isVisible={showTerminalPanel && !editorExpanded}
+        />
 
         <EditorSidebar
           editingFile={editingFile}
