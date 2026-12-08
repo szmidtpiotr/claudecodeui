@@ -37,6 +37,7 @@ import {
   trackNewSessionClient,
 } from '@/modules/websocket/services/shell-tmux.service.js';
 import {
+  isUsableTabSize,
   parseTerminalTabInit,
   TERMINAL_TAB_EXITED,
   terminalTabName,
@@ -660,6 +661,13 @@ export function handleShellConnection(
         ptySessionKey = `${projectPath}_${tmuxName}#${Date.now()}-${Math.random().toString(36).slice(2)}`;
 
         const tab = tabParams.tab;
+        // An init from a hidden tab carries a tiny size; the client sends a
+        // real one with its first resize once the tab is shown.
+        const initCols = readNumber(data.cols, 80);
+        const initRows = readNumber(data.rows, 24);
+        const usable = isUsableTabSize(initCols, initRows);
+        const tabCols = usable ? initCols : 80;
+        const tabRows = usable ? initRows : 24;
         startShellProcess({
           shell: 'tmux',
           args: tabParams.create
@@ -672,8 +680,8 @@ export function handleShellConnection(
             })
             : buildTmuxAttachArgs(tmuxName),
           cwd: resolvedProjectPath,
-          cols: readNumber(data.cols, 80),
-          rows: readNumber(data.rows, 24),
+          cols: tabCols,
+          rows: tabRows,
           sessionEnv: {},
           entry: { projectPath, sessionId: tabParams.sessionId, derivedToolsSessionId: null },
           // The tmux client ends when the shell exits or the tab is killed.
@@ -918,6 +926,9 @@ export function handleShellConnection(
       }
 
       if (data.type === 'resize') {
+        if (terminalTabNumber !== null && !isUsableTabSize(readNumber(data.cols, 80), readNumber(data.rows, 24))) {
+          return; // a hidden tab: keep the shared window at its real size
+        }
         if (shellProcess) {
           shellProcess.resize(readNumber(data.cols, 80), readNumber(data.rows, 24));
           if (tmuxName) {

@@ -12,6 +12,7 @@ process.env.SHELL_TMUX_SOCKET = `ccui-test-${process.pid}`;
 const {
   TERMINAL_TAB_PREFIX,
   isInsertableText,
+  isUsableTabSize,
   INSERT_FORBIDDEN_CHARACTERS,
   parsePaneState,
   parseTerminalTabInit,
@@ -159,4 +160,14 @@ test('the exited message and close code are fixed for the client', () => {
 test('the characters refused in typed text are one documented class (the client copies it)', () => {
   assert.equal(INSERT_FORBIDDEN_CHARACTERS.source, String.raw`[\x00-\x08\x0a-\x1f\x7f-\x9f]`);
   assert.equal(INSERT_FORBIDDEN_CHARACTERS.flags, '');
+});
+
+test('a hidden tab reporting a tiny size does not shrink the shared tmux window', () => {
+  assert.equal(isUsableTabSize(80, 24), true);
+  assert.equal(isUsableTabSize(20, 5), true);
+  assert.equal(isUsableTabSize(10, 6), false);
+  assert.equal(isUsableTabSize(19, 40), false);
+  assert.equal(isUsableTabSize(120, 4), false);
+  assert.equal(isUsableTabSize(0, 0), false);
+  assert.equal(isUsableTabSize(Number.NaN, 24), false);
 });

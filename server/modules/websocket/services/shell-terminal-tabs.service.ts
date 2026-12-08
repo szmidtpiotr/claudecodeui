@@ -130,6 +130,18 @@ export function parseTerminalTabInit(value: unknown): { sessionId: string; tab: 
   return { sessionId: params.sessionId, tab: params.tab, create: request.create === true };
 }
 
+const MIN_TAB_COLS = 20;
+const MIN_TAB_ROWS = 5;
+
+/**
+ * False for the size a hidden tab reports (its xterm fits a 0-size box). The
+ * tmux window is shared by every device on the tab and `resize-window` leaves
+ * it at that size, so such a resize is ignored.
+ */
+export function isUsableTabSize(cols: number, rows: number): boolean {
+  return cols >= MIN_TAB_COLS && rows >= MIN_TAB_ROWS;
+}
+
 /** Picks the tabs of one conversation from `list-sessions -F '#{session_name}\t#{pane_current_path}'`. */
 export function parseTerminalTabListing(listing: string, sessionId: string): Array<{ tab: number; cwd: string }> {
   const prefix = tabPrefix(sessionId);
