@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 
-import { TMUX_SOCKET, hasTmuxSession } from '@/modules/websocket/services/shell-tmux.service.js';
+import { TMUX_SOCKET, hasTmuxSession, literalKeysAsHex } from '@/modules/websocket/services/shell-tmux.service.js';
 
 /**
  * Terminal tabs beside the chat: plain login shells, each in its own tmux
@@ -19,9 +19,14 @@ const DEFAULT_LINES = 200;
 const MIN_LINES = 1;
 const MAX_LINES = 2000;
 const MAX_INSERT_LENGTH = 4000;
-// Control characters other than tab: a line break, but also Ctrl-O or an
-// escape sequence, would make bash run or rewrite the line.
-const CONTROL_CHARACTERS = /[\x00-\x08\x0a-\x1f\x7f-\x9f]/;
+/**
+ * Characters refused in text typed into a terminal tab: every C0 control
+ * character except tab (0x09), DEL and the C1 range. A line break, but also
+ * Ctrl-O or an escape sequence, would make bash run or rewrite the line.
+ * The single source of this range; the chat's "run in terminal" button
+ * (src/components/chat/utils/runnableCommand.ts) uses the same one.
+ */
+export const INSERT_FORBIDDEN_CHARACTERS = /[\x00-\x08\x0a-\x1f\x7f-\x9f]/;
 
 function isValidSessionId(value: unknown): value is string {
   return typeof value === 'string' && SESSION_ID_PATTERN.test(value);
@@ -95,6 +100,48 @@ export function parseTabParams(
   return { sessionId, tab: tabNumber, lines: lineCount };
 }
 
+/**
+ * Sent to the client when its tab is gone (the shell exited, the tab was
+ * closed elsewhere, or an init asked to attach to a tab that no longer
+ * exists): `{ type, tab }`, then the websocket is closed with this code and
+ * reason. The client then drops the tab instead of reconnecting.
+ */
+export const TERMINAL_TAB_EXITED = {
+  type: 'terminal-tab-exited',
+  closeCode: 4001,
+  closeReason: 'terminal-tab-exited',
+} as const;
+
+/**
+ * The `terminalTab` field of a websocket init: `{ sessionId, tab, create }`.
+ * Only `create: true` (a tab the user just added) may start a new tmux
+ * session; otherwise the tab is only attached, so a closed tab is not
+ * brought back by a reconnect.
+ */
+export function parseTerminalTabInit(value: unknown): { sessionId: string; tab: number; create: boolean } | null {
+  if (!value || typeof value !== 'object') {
+    return null;
+  }
+  const request = value as { sessionId?: unknown; tab?: unknown; create?: unknown };
+  const params = parseTabParams(request.sessionId, request.tab);
+  if (!params || params.tab === null) {
+    return null;
+  }
+  return { sessionId: params.sessionId, tab: params.tab, create: request.create === true };
+}
+
+const MIN_TAB_COLS = 20;
+const MIN_TAB_ROWS = 5;
+
+/**
+ * False for the size a hidden tab reports (its xterm fits a 0-size box). The
+ * tmux window is shared by every device on the tab and `resize-window` leaves
+ * it at that size, so such a resize is ignored.
+ */
+export function isUsableTabSize(cols: number, rows: number): boolean {
+  return cols >= MIN_TAB_COLS && rows >= MIN_TAB_ROWS;
+}
+
 /** Picks the tabs of one conversation from `list-sessions -F '#{session_name}\t#{pane_current_path}'`. */
 export function parseTerminalTabListing(listing: string, sessionId: string): Array<{ tab: number; cwd: string }> {
   const prefix = tabPrefix(sessionId);
@@ -146,6 +193,23 @@ export function terminalTabShellCommand(env: NodeJS.ProcessEnv): string {
     .map(([name, value]) => `${name}=${shellQuote(value)}`);
 
   return ['env', '-i', ...assignments, 'bash', '-l'].join(' ');
+}
+
+/**
+ * Environment of the tmux client process of a tab. A tmux server started by
+ * that client copies it into its global environment, so it gets only what a
+ * login needs (plus TMUX_TMPDIR, where tmux looks for its socket).
+ */
+export function terminalTabClientEnv(env: NodeJS.ProcessEnv): Record<string, string> {
+  const result: Record<string, string> = {};
+  for (const name of ['HOME', 'USER', 'LOGNAME', 'PATH', 'LANG', 'SHELL', 'TMUX_TMPDIR']) {
+    const value = env[name];
+    if (typeof value === 'string' && value !== '') {
+      result[name] = value;
+    }
+  }
+  result.TERM = 'xterm-256color';
+  return result;
 }
 
 /** The smallest tab number from 1 up that is not taken. */
@@ -205,31 +269,63 @@ export function isInsertableText(text: unknown): text is string {
   return typeof text === 'string'
     && text.length > 0
     && text.length <= MAX_INSERT_LENGTH
-    && !CONTROL_CHARACTERS.test(text);
+    && !INSERT_FORBIDDEN_CHARACTERS.test(text);
 }
+
+const SHELL_COMMANDS = new Set(['bash', 'sh', 'zsh', 'dash', 'fish']);
+
+/**
+ * Parses `display -p '#{pane_in_mode} #{alternate_on} #{pane_current_command}'`.
+ * Busy: a program other than the shell runs in the pane (or anything on the
+ * alternate screen) - typed text would go to that program, not the prompt.
+ */
+export function parsePaneState(output: string): { inCopyMode: boolean; busy: boolean } | null {
+  const match = /^([01]) ([01]) (\S+)/.exec(output.trim());
+  if (!match) {
+    return null;
+  }
+  const command = match[3].replace(/^-/, '');
+  return { inCopyMode: match[1] === '1', busy: match[2] === '1' || !SHELL_COMMANDS.has(command) };
+}
+
+export type InsertResult = 'ok' | 'missing' | 'busy' | 'invalid';
 
 /**
  * Types `text` into a tab without pressing Enter, so nothing runs until the
- * user presses it. Refuses anything but one line of printable text.
+ * user presses it. Refuses anything but one line of printable text
+ * ('invalid'), and a tab where a program other than the shell runs ('busy').
  */
-export function insertIntoTerminalTab(sessionId: string, tab: number, text: string): boolean {
+export function insertIntoTerminalTab(sessionId: string, tab: number, text: string): InsertResult {
   if (!isInsertableText(text)) {
-    return false;
+    return 'invalid';
   }
   let name: string;
   try {
     name = terminalTabName(sessionId, tab);
   } catch {
-    return false;
+    return 'invalid';
   }
   if (!hasTmuxSession(name)) {
-    return false;
+    return 'missing';
   }
   try {
-    tmux(['send-keys', '-t', `=${name}:`, '-l', '--', text]);
-    return true;
+    const state = parsePaneState(
+      tmux(['display-message', '-p', '-t', `=${name}:`, '#{pane_in_mode} #{alternate_on} #{pane_current_command}'])
+    );
+    if (!state) {
+      return 'missing';
+    }
+    if (state.busy) {
+      return 'busy';
+    }
+    if (state.inCopyMode) {
+      // Scrolled back in the history: copy mode would swallow the keys.
+      tmux(['send-keys', '-t', `=${name}:`, '-X', 'cancel']);
+    }
+    tmux(['send-keys', '-t', `=${name}:`, ...literalKeysAsHex(text)]);
+    return 'ok';
   } catch {
-    return false;
+    return 'missing';
   }
 }
 

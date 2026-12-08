@@ -248,10 +248,20 @@ export function readTerminalScreen(name: string): { screen: string; cursorX: num
   }
 }
 
+/**
+ * `send-keys` arguments that type `text` exactly. With `-l` tmux still treats
+ * an argument ending in ';' as a command separator: it drops a trailing ';'
+ * and turns a trailing '\;' into ';' (`find … -exec rm {} \;`). Hex bytes
+ * (`-H`) carry every character as is, UTF-8 included.
+ */
+export function literalKeysAsHex(text: string): string[] {
+  return ['-H', ...Array.from(Buffer.from(text, 'utf8'), (byte) => byte.toString(16).padStart(2, '0'))];
+}
+
 /** Types `text` into the terminal and presses Enter. */
 export function submitToTerminal(name: string, text: string): boolean {
   try {
-    execFileSync('tmux', ['-L', TMUX_SOCKET, 'send-keys', '-t', `=${name}:`, '-l', text], { stdio: 'ignore', timeout: 2000 });
+    execFileSync('tmux', ['-L', TMUX_SOCKET, 'send-keys', '-t', `=${name}:`, ...literalKeysAsHex(text)], { stdio: 'ignore', timeout: 2000 });
     execFileSync('tmux', ['-L', TMUX_SOCKET, 'send-keys', '-t', `=${name}:`, 'Enter'], { stdio: 'ignore', timeout: 2000 });
     return true;
   } catch (error) {
@@ -324,6 +334,14 @@ export function buildTmuxClientArgs(options: {
     ...sessionEnvironmentArgs(options.env, options.cleanEnv),
     options.command,
   ];
+}
+
+/** Arguments for a tmux client that attaches to an existing session and never creates it. */
+export function buildTmuxAttachArgs(name: string): string[] {
+  ensureConfig();
+  startIdleReaper();
+
+  return ['-L', TMUX_SOCKET, '-f', TMUX_CONFIG_PATH, 'attach-session', '-t', `=${name}`];
 }
 
 /**

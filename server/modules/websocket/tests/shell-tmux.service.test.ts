@@ -3,6 +3,7 @@ import test from 'node:test';
 
 import {
   isIdleEmptyPrompt,
+  literalKeysAsHex,
   isMouseReport,
   isTerminalOutdated,
   selectIdleSessions,
@@ -111,4 +112,10 @@ test('a busy CLI, a draft, a hint, a dialog or a cursor elsewhere is left alone'
   assert.equal(isIdleEmptyPrompt(['Do you want to proceed?', '❯ 1. Yes', '  2. No'].join('\n'), 2, 1), false);
   // Cursor not on the prompt.
   assert.equal(isIdleEmptyPrompt(screen('❯ '), 0, 9), false);
+});
+
+test('text for send-keys goes as hex bytes, so a trailing ; or \\; survives tmux', () => {
+  assert.deepEqual(literalKeysAsHex('a;'), ['-H', '61', '3b']);
+  assert.deepEqual(literalKeysAsHex('{} \\;'), ['-H', '7b', '7d', '20', '5c', '3b']);
+  assert.deepEqual(literalKeysAsHex('ł'), ['-H', 'c5', '82']);
 });

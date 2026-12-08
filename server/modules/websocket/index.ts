@@ -5,6 +5,7 @@ export { markSessionChangedByChat } from './services/shell-tmux.service.js';
 export { isConversationOpenInShell, notifyShellPendingReports, openLinkInShellTabs, sanitizeChatRunOptions, wakeIdleClaudeTerminal } from './services/shell-websocket.service.js';
 export {
   captureTerminalTab,
+  INSERT_FORBIDDEN_CHARACTERS,
   insertIntoTerminalTab,
   isInsertableText,
   killTerminalTab,

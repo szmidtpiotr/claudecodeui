@@ -8,6 +8,7 @@ import { WebSocket, type RawData } from 'ws';
 import { sessionsDb } from '@/modules/database/index.js';
 import { parseIncomingJsonObject } from '@/shared/utils.js';
 import {
+  buildTmuxAttachArgs,
   buildTmuxClientArgs,
   currentClaudeCliVersion,
   DERIVED_TOOLS_ENV,
@@ -36,7 +37,10 @@ import {
   trackNewSessionClient,
 } from '@/modules/websocket/services/shell-tmux.service.js';
 import {
-  parseTabParams,
+  isUsableTabSize,
+  parseTerminalTabInit,
+  TERMINAL_TAB_EXITED,
+  terminalTabClientEnv,
   terminalTabName,
   terminalTabShellCommand,
 } from '@/modules/websocket/services/shell-terminal-tabs.service.js';
@@ -435,6 +439,8 @@ export function handleShellConnection(
   let ptySessionKey: string | null = null;
   // Set when this connection is a tmux client: the session outlives the pty.
   let tmuxName: string | null = null;
+  // Set when this connection shows a terminal tab beside the chat.
+  let terminalTabNumber: number | null = null;
   let trackedNewSession: { projectPath: string; sessionId: string } | null = null;
   let urlDetectionBuffer = '';
   const announcedAuthUrls = new Set<string>();
@@ -459,6 +465,15 @@ export function handleShellConnection(
     }
   };
 
+  /** The terminal tab of this connection is gone: tell the client, then close with 4001. */
+  const sendTerminalTabExited = (tab: number) => {
+    if (ws.readyState !== WebSocket.OPEN) {
+      return;
+    }
+    ws.send(JSON.stringify({ type: TERMINAL_TAB_EXITED.type, tab }));
+    ws.close(TERMINAL_TAB_EXITED.closeCode, TERMINAL_TAB_EXITED.closeReason);
+  };
+
   /**
    * Spawns the pty of this connection (a shell, or a tmux client) and relays
    * its output to the websocket; the input/resize messages below write to it.
@@ -471,13 +486,17 @@ export function handleShellConnection(
     rows: number;
     sessionEnv: Record<string, string>;
     entry: Pick<PtySessionEntry, 'projectPath' | 'sessionId' | 'derivedToolsSessionId'>;
+    /** The whole environment of the spawned process; default: this process's plus sessionEnv. */
+    env?: Record<string, string>;
+    /** Replaces the "Process exited" line (terminal tabs: tell the client the tab is gone). */
+    onExited?: () => void;
   }): void => {
     const spawned = pty.spawn(options.shell, options.args, {
       name: 'xterm-256color',
       cols: options.cols,
       rows: options.rows,
       cwd: options.cwd,
-      env: {
+      env: options.env ?? {
         ...process.env,
         TERM: 'xterm-256color',
         ...options.sessionEnv,
@@ -576,7 +595,9 @@ export function handleShellConnection(
       }
 
       const session = ptySessionsMap.get(ptySessionKey);
-      if (session && session.ws && session.ws.readyState === WebSocket.OPEN) {
+      if (options.onExited) {
+        options.onExited();
+      } else if (session && session.ws && session.ws.readyState === WebSocket.OPEN) {
         session.ws.send(
           JSON.stringify({
             type: 'output',
@@ -606,11 +627,8 @@ export function handleShellConnection(
       if (data.type === 'init' && data.terminalTab !== undefined) {
         // A terminal tab beside the chat: a login bash in its own tmux session.
         // No CLI, so no conversation watching, derived tools or "outdated" check.
-        const tabRequest = data.terminalTab as { sessionId?: unknown; tab?: unknown } | null;
-        const tabParams = tabRequest && typeof tabRequest === 'object'
-          ? parseTabParams(tabRequest.sessionId, tabRequest.tab)
-          : null;
-        if (!tabParams || tabParams.tab === null) {
+        const tabParams = parseTerminalTabInit(data.terminalTab);
+        if (!tabParams) {
           ws.send(JSON.stringify({ type: 'error', message: 'Invalid terminal tab' }));
           return;
         }
@@ -630,26 +648,49 @@ export function handleShellConnection(
           return;
         }
 
+        const name = terminalTabName(tabParams.sessionId, tabParams.tab);
+        // Only a tab the user just added may be created; a reconnect to a tab
+        // closed meanwhile (exit, × on another device) must not bring it back.
+        if (!tabParams.create && !hasTmuxSession(name)) {
+          sendTerminalTabExited(tabParams.tab);
+          return;
+        }
+
         urlDetectionBuffer = '';
         announcedAuthUrls.clear();
-        tmuxName = terminalTabName(tabParams.sessionId, tabParams.tab);
+        tmuxName = name;
+        terminalTabNumber = tabParams.tab;
         // Unique per connection: each websocket gets its own tmux client.
         ptySessionKey = `${projectPath}_${tmuxName}#${Date.now()}-${Math.random().toString(36).slice(2)}`;
 
+        const tab = tabParams.tab;
+        // An init from a hidden tab carries a tiny size; the client sends a
+        // real one with its first resize once the tab is shown.
+        const initCols = readNumber(data.cols, 80);
+        const initRows = readNumber(data.rows, 24);
+        const usable = isUsableTabSize(initCols, initRows);
+        const tabCols = usable ? initCols : 80;
+        const tabRows = usable ? initRows : 24;
         startShellProcess({
           shell: 'tmux',
-          args: buildTmuxClientArgs({
-            name: tmuxName,
-            cwd: resolvedProjectPath,
-            command: terminalTabShellCommand(process.env),
-            env: {},
-            cleanEnv: true,
-          }),
+          args: tabParams.create
+            ? buildTmuxClientArgs({
+              name: tmuxName,
+              cwd: resolvedProjectPath,
+              command: terminalTabShellCommand(process.env),
+              env: {},
+              cleanEnv: true,
+            })
+            : buildTmuxAttachArgs(tmuxName),
           cwd: resolvedProjectPath,
-          cols: readNumber(data.cols, 80),
-          rows: readNumber(data.rows, 24),
+          cols: tabCols,
+          rows: tabRows,
           sessionEnv: {},
+          // A tmux server first started by this client must not hold this server's secrets.
+          env: terminalTabClientEnv(process.env),
           entry: { projectPath, sessionId: tabParams.sessionId, derivedToolsSessionId: null },
+          // The tmux client ends when the shell exits or the tab is killed.
+          onExited: () => sendTerminalTabExited(tab),
         });
         return;
       }
@@ -890,6 +931,9 @@ export function handleShellConnection(
       }
 
       if (data.type === 'resize') {
+        if (terminalTabNumber !== null && !isUsableTabSize(readNumber(data.cols, 80), readNumber(data.rows, 24))) {
+          return; // a hidden tab: keep the shared window at its real size
+        }
         if (shellProcess) {
           shellProcess.resize(readNumber(data.cols, 80), readNumber(data.rows, 24));
           if (tmuxName) {

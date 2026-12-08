@@ -12,13 +12,19 @@ process.env.SHELL_TMUX_SOCKET = `ccui-test-${process.pid}`;
 const {
   TERMINAL_TAB_PREFIX,
   isInsertableText,
+  isUsableTabSize,
+  INSERT_FORBIDDEN_CHARACTERS,
+  parsePaneState,
+  parseTerminalTabInit,
+  TERMINAL_TAB_EXITED,
   nextFreeTab,
   parseTabParams,
   parseTerminalTabListing,
   terminalTabName,
+  terminalTabClientEnv,
   terminalTabShellCommand,
 } = await import('@/modules/websocket/services/shell-terminal-tabs.service.js');
-const { buildTmuxClientArgs } = await import('@/modules/websocket/services/shell-tmux.service.js');
+const { buildTmuxAttachArgs, buildTmuxClientArgs } = await import('@/modules/websocket/services/shell-tmux.service.js');
 
 test('names a terminal tab after its conversation and number, under the ccui- prefix', () => {
   assert.equal(terminalTabName('abc-1', 2), 'ccui-term-abc-1-2');
@@ -115,4 +121,67 @@ test('only one line of printable text may be typed into a tab', () => {
   assert.equal(isInsertableText(''), false);
   assert.equal(isInsertableText('x'.repeat(4001)), false);
   assert.equal(isInsertableText(42), false);
+});
+
+test('reads the pane state and tells a waiting shell from a busy program', () => {
+  assert.deepEqual(parsePaneState('0 0 bash\n'), { inCopyMode: false, busy: false });
+  assert.deepEqual(parsePaneState('1 0 bash'), { inCopyMode: true, busy: false });
+  assert.deepEqual(parsePaneState('0 0 -bash'), { inCopyMode: false, busy: false });
+  for (const shell of ['sh', 'zsh', 'dash', 'fish']) {
+    assert.equal(parsePaneState(`0 0 ${shell}`)?.busy, false);
+  }
+  assert.equal(parsePaneState('0 1 bash')?.busy, true); // full-screen program on the alternate screen
+  assert.equal(parsePaneState('0 0 python3')?.busy, true);
+  assert.equal(parsePaneState('0 0 vim')?.busy, true);
+  assert.equal(parsePaneState(''), null);
+  assert.equal(parsePaneState('x y bash'), null);
+});
+
+test('reads the terminalTab field of init; only create: true may create the tab', () => {
+  assert.deepEqual(parseTerminalTabInit({ sessionId: 's1', tab: 2, create: true }), { sessionId: 's1', tab: 2, create: true });
+  assert.deepEqual(parseTerminalTabInit({ sessionId: 's1', tab: 2 }), { sessionId: 's1', tab: 2, create: false });
+  assert.deepEqual(parseTerminalTabInit({ sessionId: 's1', tab: 2, create: 'yes' }), { sessionId: 's1', tab: 2, create: false });
+  assert.equal(parseTerminalTabInit({ sessionId: 's1' }), null);
+  assert.equal(parseTerminalTabInit({ sessionId: 'a/b', tab: 1 }), null);
+  assert.equal(parseTerminalTabInit(null), null);
+  assert.equal(parseTerminalTabInit('s1'), null);
+});
+
+test('an existing tab is attached without the power to create it again', () => {
+  const args = buildTmuxAttachArgs('ccui-term-s-1');
+  assert.ok(args.includes('attach-session'));
+  assert.ok(!args.includes('new-session'));
+  assert.deepEqual(args.slice(-2), ['-t', '=ccui-term-s-1']);
+});
+
+test('the exited message and close code are fixed for the client', () => {
+  assert.deepEqual(TERMINAL_TAB_EXITED, { type: 'terminal-tab-exited', closeCode: 4001, closeReason: 'terminal-tab-exited' });
+});
+
+test('the characters refused in typed text are one documented class (the client copies it)', () => {
+  assert.equal(INSERT_FORBIDDEN_CHARACTERS.source, String.raw`[\x00-\x08\x0a-\x1f\x7f-\x9f]`);
+  assert.equal(INSERT_FORBIDDEN_CHARACTERS.flags, '');
+});
+
+test('a hidden tab reporting a tiny size does not shrink the shared tmux window', () => {
+  assert.equal(isUsableTabSize(80, 24), true);
+  assert.equal(isUsableTabSize(20, 5), true);
+  assert.equal(isUsableTabSize(10, 6), false);
+  assert.equal(isUsableTabSize(19, 40), false);
+  assert.equal(isUsableTabSize(120, 4), false);
+  assert.equal(isUsableTabSize(0, 0), false);
+  assert.equal(isUsableTabSize(Number.NaN, 24), false);
+});
+
+test('the tmux client of a tab gets a minimal environment, so a tmux server it starts holds no secrets', () => {
+  const env = terminalTabClientEnv({
+    HOME: '/h', USER: 'u', LOGNAME: 'u', PATH: '/bin', LANG: 'pl_PL.UTF-8', SHELL: '/bin/bash',
+    TERM: 'dumb', API_TOKEN: 'secret', DATABASE_PATH: '/x',
+  });
+  assert.deepEqual(env, {
+    HOME: '/h', USER: 'u', LOGNAME: 'u', PATH: '/bin', LANG: 'pl_PL.UTF-8', SHELL: '/bin/bash', TERM: 'xterm-256color',
+  });
+  // tmux finds its socket directory through TMUX_TMPDIR: keep it when set.
+  assert.equal(terminalTabClientEnv({ HOME: '/h', TMUX_TMPDIR: '/run/t' }).TMUX_TMPDIR, '/run/t');
+  assert.equal(terminalTabClientEnv({ HOME: '/h' }).USER, undefined);
 });
