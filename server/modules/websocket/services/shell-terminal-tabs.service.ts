@@ -208,28 +208,60 @@ export function isInsertableText(text: unknown): text is string {
     && !CONTROL_CHARACTERS.test(text);
 }
 
+const SHELL_COMMANDS = new Set(['bash', 'sh', 'zsh', 'dash', 'fish']);
+
+/**
+ * Parses `display -p '#{pane_in_mode} #{alternate_on} #{pane_current_command}'`.
+ * Busy: a program other than the shell runs in the pane (or anything on the
+ * alternate screen) - typed text would go to that program, not the prompt.
+ */
+export function parsePaneState(output: string): { inCopyMode: boolean; busy: boolean } | null {
+  const match = /^([01]) ([01]) (\S+)/.exec(output.trim());
+  if (!match) {
+    return null;
+  }
+  const command = match[3].replace(/^-/, '');
+  return { inCopyMode: match[1] === '1', busy: match[2] === '1' || !SHELL_COMMANDS.has(command) };
+}
+
+export type InsertResult = 'ok' | 'missing' | 'busy' | 'invalid';
+
 /**
  * Types `text` into a tab without pressing Enter, so nothing runs until the
- * user presses it. Refuses anything but one line of printable text.
+ * user presses it. Refuses anything but one line of printable text
+ * ('invalid'), and a tab where a program other than the shell runs ('busy').
  */
-export function insertIntoTerminalTab(sessionId: string, tab: number, text: string): boolean {
+export function insertIntoTerminalTab(sessionId: string, tab: number, text: string): InsertResult {
   if (!isInsertableText(text)) {
-    return false;
+    return 'invalid';
   }
   let name: string;
   try {
     name = terminalTabName(sessionId, tab);
   } catch {
-    return false;
+    return 'invalid';
   }
   if (!hasTmuxSession(name)) {
-    return false;
+    return 'missing';
   }
   try {
+    const state = parsePaneState(
+      tmux(['display-message', '-p', '-t', `=${name}:`, '#{pane_in_mode} #{alternate_on} #{pane_current_command}'])
+    );
+    if (!state) {
+      return 'missing';
+    }
+    if (state.busy) {
+      return 'busy';
+    }
+    if (state.inCopyMode) {
+      // Scrolled back in the history: copy mode would swallow the keys.
+      tmux(['send-keys', '-t', `=${name}:`, '-X', 'cancel']);
+    }
     tmux(['send-keys', '-t', `=${name}:`, '-l', '--', text]);
-    return true;
+    return 'ok';
   } catch {
-    return false;
+    return 'missing';
   }
 }
 

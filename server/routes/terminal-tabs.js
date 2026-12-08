@@ -45,7 +45,8 @@ router.get('/:sessionId/:tab/text', (req, res) => {
   res.json({ text });
 });
 
-// POST /api/terminal-tabs/:sessionId/:tab/insert { text } — types without Enter
+// POST /api/terminal-tabs/:sessionId/:tab/insert { text } — types without Enter;
+// 409 while a program other than the shell runs in the tab
 router.post('/:sessionId/:tab/insert', (req, res) => {
   const params = readParams(req, res, { needsTab: true });
   if (!params) return;
@@ -53,7 +54,14 @@ router.post('/:sessionId/:tab/insert', (req, res) => {
   if (!isInsertableText(text)) {
     return res.status(400).json({ error: 'Text must be one line of at most 4000 characters, without control characters' });
   }
-  if (!insertIntoTerminalTab(params.sessionId, params.tab, text)) {
+  const result = insertIntoTerminalTab(params.sessionId, params.tab, text);
+  if (result === 'busy') {
+    return res.status(409).json({ error: 'Terminal is busy: a program is running in it. Finish it first.' });
+  }
+  if (result === 'invalid') {
+    return res.status(400).json({ error: 'Invalid terminal tab' });
+  }
+  if (result === 'missing') {
     return res.status(404).json({ error: 'Terminal tab not found' });
   }
   res.json({ ok: true });

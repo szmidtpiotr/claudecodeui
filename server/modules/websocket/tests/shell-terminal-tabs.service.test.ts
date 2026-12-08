@@ -12,6 +12,7 @@ process.env.SHELL_TMUX_SOCKET = `ccui-test-${process.pid}`;
 const {
   TERMINAL_TAB_PREFIX,
   isInsertableText,
+  parsePaneState,
   nextFreeTab,
   parseTabParams,
   parseTerminalTabListing,
@@ -115,4 +116,18 @@ test('only one line of printable text may be typed into a tab', () => {
   assert.equal(isInsertableText(''), false);
   assert.equal(isInsertableText('x'.repeat(4001)), false);
   assert.equal(isInsertableText(42), false);
+});
+
+test('reads the pane state and tells a waiting shell from a busy program', () => {
+  assert.deepEqual(parsePaneState('0 0 bash\n'), { inCopyMode: false, busy: false });
+  assert.deepEqual(parsePaneState('1 0 bash'), { inCopyMode: true, busy: false });
+  assert.deepEqual(parsePaneState('0 0 -bash'), { inCopyMode: false, busy: false });
+  for (const shell of ['sh', 'zsh', 'dash', 'fish']) {
+    assert.equal(parsePaneState(`0 0 ${shell}`)?.busy, false);
+  }
+  assert.equal(parsePaneState('0 1 bash')?.busy, true); // full-screen program on the alternate screen
+  assert.equal(parsePaneState('0 0 python3')?.busy, true);
+  assert.equal(parsePaneState('0 0 vim')?.busy, true);
+  assert.equal(parsePaneState(''), null);
+  assert.equal(parsePaneState('x y bash'), null);
 });
