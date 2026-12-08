@@ -20,6 +20,7 @@ import { canFitTerminal, isUsableTerminalSize } from '../utils/terminalSize';
 import { ensureXtermFocusStyles } from '../utils/terminalStyles';
 import { attachTouchScroll } from '../utils/touchScroll';
 import { attachImeDirectInput } from '../utils/imeDirectInput';
+import { attachMouseClipboard, isSystemClipboard } from '../utils/mouseClipboard';
 import { hasSoftKeyboard } from '../../../utils/device';
 import { isShiftEnter, NEWLINE_SEQUENCE } from '../utils/newlineKey';
 import { claimLink, createLinkClickTracker, openableLink, openInNewTab } from '../utils/openLink';
@@ -48,11 +49,10 @@ function activateTerminalLink(text: string, askFirst: boolean): void {
 // own selection-copy shortcut uses, since `navigator.clipboard` is often
 // unavailable on self-hosted, non-HTTPS deployments.
 // `ClipboardSelectionType.SYSTEM` is `'c'` (vs. `'p'` for the X11 primary
-// selection) — compared as a literal since the addon ships it as a const
-// enum, which isolatedModules builds (esbuild/Vite) can't import as a value.
+// selection); tmux sends an empty field (see isSystemClipboard).
 const oscClipboardProvider: IClipboardProvider = {
   readText: async (selection) => {
-    if (selection !== 'c') {
+    if (!isSystemClipboard(selection)) {
       return '';
     }
     try {
@@ -62,7 +62,7 @@ const oscClipboardProvider: IClipboardProvider = {
     }
   },
   writeText: async (selection, text) => {
-    if (selection !== 'c') {
+    if (!isSystemClipboard(selection)) {
       return;
     }
     await copyTextToClipboard(text);
@@ -308,6 +308,7 @@ export function useShellTerminal({
     terminalContainer.addEventListener('drop', handleTerminalDrop);
 
     const detachTouchScroll = attachTouchScroll(terminalContainer, () => terminalRef.current);
+    const detachMouseClipboard = attachMouseClipboard(terminalContainer, nextTerminal);
 
     // A terminal shared with another device has one size. Touching it, or
     // coming back to this tab, claims the size of this screen.
@@ -412,6 +413,7 @@ export function useShellTerminal({
       terminalContainer.removeEventListener('dragover', handleTerminalDragOver);
       terminalContainer.removeEventListener('drop', handleTerminalDrop);
       detachTouchScroll();
+      detachMouseClipboard();
       terminalContainer.removeEventListener('pointerdown', claimTerminalSize, true);
       document.removeEventListener('visibilitychange', claimTerminalSize);
       window.removeEventListener('focus', claimTerminalSize);
