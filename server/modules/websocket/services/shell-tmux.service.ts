@@ -15,7 +15,7 @@ import path from 'node:path';
  * sessions the user runs by hand.
  */
 
-const TMUX_SOCKET = process.env.SHELL_TMUX_SOCKET || 'ccui';
+export const TMUX_SOCKET = process.env.SHELL_TMUX_SOCKET || 'ccui';
 const SESSION_PREFIX = 'ccui-';
 const IDLE_HOURS = Number(process.env.SHELL_TMUX_IDLE_HOURS) || 12;
 const REAPER_INTERVAL_MS = 10 * 60 * 1000;
